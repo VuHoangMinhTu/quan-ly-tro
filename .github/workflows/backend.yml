@@ -1,0 +1,92 @@
+name: BeeHouse backend
+
+on:
+  pull_request:
+    paths:
+      - 'backend-api/**'
+      - '.github/workflows/backend.yml'
+      - '.github/workflows/billing-v2-mysql-concurrency.yml'
+      - 'docs/SECURITY*.md'
+  push:
+    branches: [main]
+    paths:
+      - 'backend-api/**'
+      - '.github/workflows/backend.yml'
+      - '.github/workflows/billing-v2-mysql-concurrency.yml'
+      - 'docs/SECURITY*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend-api
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_URL: http://127.0.0.1
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      DB_URL: ''
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_USERNAME: ci_unused
+      DB_PASSWORD: ''
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      BILLING_V2_ENABLED: 'true'
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3 and Composer 2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          # Requirements from composer.lock (runtime and development), plus SQLite.
+          extensions: ctype, dom, fileinfo, filter, gd, hash, iconv, json, libxml, mbstring, openssl, pcre, phar, session, simplexml, tokenizer, xml, xmlreader, xmlwriter, zip, zlib, pdo_sqlite, sqlite3
+          coverage: none
+          tools: composer:v2
+
+      - name: Prepare isolated environment
+        run: |
+          test ! -f .env
+          test ! -f .env.testing
+          test ! -f bootstrap/cache/config.php
+          touch .env.testing
+
+      - name: Install locked PHP dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Check platform requirements
+        run: composer check-platform-reqs
+
+      - name: Audit runtime dependencies
+        run: composer audit --locked --no-dev
+
+      - name: Verify isolated database configuration
+        run: |
+          php -r '
+          require "vendor/autoload.php";
+          $app = require "bootstrap/app.php";
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          if (! $app->environment("testing") || config("database.default") !== "sqlite" || config("database.connections.sqlite.database") !== ":memory:" || config("database.connections.sqlite.url")) {
+              fwrite(STDERR, "Unsafe database configuration\n");
+              exit(1);
+          }
+          '
+
+      - name: Run all backend tests
+        run: php -d memory_limit=512M vendor/bin/phpunit --display-skipped
+
+      - name: Check Laravel Pint formatting
+        run: vendor/bin/pint --test
