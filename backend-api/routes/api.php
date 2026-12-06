@@ -4,7 +4,6 @@ use App\Http\Controllers\Api\AmenityController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BedController;
 use App\Http\Controllers\Api\BillingV2Controller;
-use App\Http\Controllers\Api\DormitoryBedInvoiceController;
 use App\Http\Controllers\Api\BoardingHouseController;
 use App\Http\Controllers\Api\BoardingHouseManagerController;
 use App\Http\Controllers\Api\ContractController;
@@ -14,6 +13,7 @@ use App\Http\Controllers\Api\ContractServiceController;
 use App\Http\Controllers\Api\ContractSigningController;
 use App\Http\Controllers\Api\ContractTemplateController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DormitoryBedInvoiceController;
 use App\Http\Controllers\Api\FloorController;
 use App\Http\Controllers\Api\GoogleAuthController;
 use App\Http\Controllers\Api\InvoiceController;
@@ -39,7 +39,7 @@ use App\Http\Middleware\SigningPrivacy;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
-Route::post('/register', [AuthController::class, 'register']);
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:register');
 Route::middleware([SigningPrivacy::class, 'throttle:signing-public'])->prefix('sign/{token}')->group(function (): void {
     Route::get('/', [PublicContractSigningController::class, 'show']);
     Route::post('/request-otp', [PublicContractSigningController::class, 'requestOtp'])->middleware('throttle:signing-otp');
@@ -48,15 +48,15 @@ Route::middleware([SigningPrivacy::class, 'throttle:signing-public'])->prefix('s
     Route::post('/decline', [PublicContractSigningController::class, 'decline']);
     Route::get('/signatures/{signatureId}', [PublicContractSigningController::class, 'image']);
 });
-Route::post('/login', [AuthController::class, 'login']);
-Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect']);
-Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback']);
-Route::post('/auth/google/exchange', [GoogleAuthController::class, 'exchange']);
-Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
-Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
+Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect'])->middleware(['throttle:google-redirect', 'web']);
+Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback'])->middleware(['throttle:google-callback', 'web']);
+Route::post('/auth/google/exchange', [GoogleAuthController::class, 'exchange'])->middleware('throttle:google-exchange');
+Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:forgot-auth');
+Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:reset-auth');
 Route::post('/webhooks/payos', [PayOSPaymentController::class, 'webhook']);
 Route::post('/webhooks/payos/{webhookUuid}', [PayOSPaymentController::class, 'landlordWebhook']);
-Route::post('/email/verification-notification', [AuthController::class, 'resendVerification'])->middleware('throttle:6,1');
+Route::post('/email/verification-notification', [AuthController::class, 'resendVerification'])->middleware('throttle:resend-auth');
 Route::get('/email/verify/{id}/{hash}', function (int $id, string $hash) {
     $user = User::query()->findOrFail($id);
     abort_unless(hash_equals(sha1($user->getEmailForVerification()), $hash), 403);
@@ -67,12 +67,12 @@ Route::get('/email/verify/{id}/{hash}', function (int $id, string $hash) {
     return redirect()->away(rtrim(config('app.frontend_url'), '/').'/email-verified?status=success');
 })->middleware(['signed', 'throttle:6,1'])->name('verification.verify');
 
-Route::middleware('auth:dashboard-read-only')->prefix('dashboard')->group(function (): void {
+Route::middleware(['auth:dashboard-read-only', 'throttle:authenticated-api'])->prefix('dashboard')->group(function (): void {
     Route::get('/summary', [DashboardController::class, 'summary']);
     Route::get('/analytics', [DashboardController::class, 'analytics']);
 });
 
-Route::middleware('auth:sanctum')->group(function (): void {
+Route::middleware(['auth:sanctum', 'throttle:authenticated-api'])->group(function (): void {
     Route::middleware([SigningPrivacy::class, 'throttle:signing-public'])->group(function (): void {
         Route::get('/contracts/{id}/signing', [ContractSigningController::class, 'status']);
         Route::get('/contracts/{id}/signature-events', [ContractSigningController::class, 'status']);
@@ -111,8 +111,8 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::get('/residence-declarations/{id}', [ResidenceDeclarationController::class, 'show']);
     Route::put('/residence-declarations/{id}', [ResidenceDeclarationController::class, 'update']);
     Route::put('/residence-declarations/{id}/status', [ResidenceDeclarationController::class, 'status']);
-    Route::get('/residence-declarations/{id}/export', [ResidenceDeclarationController::class, 'export']);
-    Route::get('/residence-declarations/{id}/documents/residence-stay-consent', [ResidenceDeclarationController::class, 'stayConsent']);
+    Route::get('/residence-declarations/{id}/export', [ResidenceDeclarationController::class, 'export'])->middleware('throttle:private-export');
+    Route::get('/residence-declarations/{id}/documents/residence-stay-consent', [ResidenceDeclarationController::class, 'stayConsent'])->middleware('throttle:private-export');
     Route::delete('/residence-declarations/{id}', [ResidenceDeclarationController::class, 'destroy']);
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
@@ -127,7 +127,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
 
     Route::get('/boarding-houses', [BoardingHouseController::class, 'index']);
     Route::post('/boarding-houses', [BoardingHouseController::class, 'store']);
-    Route::post('/boarding-houses/with-rooms', [BoardingHouseController::class, 'storeWithRooms']);
+    Route::post('/boarding-houses/with-rooms', [BoardingHouseController::class, 'storeWithRooms'])->middleware('throttle:bulk-rooms');
     Route::get('/boarding-houses/{id}', [BoardingHouseController::class, 'show']);
     Route::put('/boarding-houses/{id}', [BoardingHouseController::class, 'update']);
     Route::delete('/boarding-houses/{id}', [BoardingHouseController::class, 'destroy']);
@@ -136,7 +136,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::get('/boarding-houses/{boardingHouseId}/floors', [FloorController::class, 'index']);
     Route::post('/boarding-houses/{boardingHouseId}/floors', [FloorController::class, 'store']);
     Route::post('/boarding-houses/{boardingHouseId}/rooms', [RoomController::class, 'store']);
-    Route::post('/boarding-houses/{boardingHouseId}/rooms/bulk', [RoomController::class, 'storeBulk']);
+    Route::post('/boarding-houses/{boardingHouseId}/rooms/bulk', [RoomController::class, 'storeBulk'])->middleware('throttle:bulk-rooms');
     Route::put('/boarding-houses/{boardingHouseId}/rooms/order', [RoomController::class, 'reorder']);
 
     Route::get('/rooms/{id}', [RoomController::class, 'show']);

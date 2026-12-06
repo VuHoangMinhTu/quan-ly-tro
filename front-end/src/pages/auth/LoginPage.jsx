@@ -23,6 +23,7 @@ export default function LoginPage() {
   const location = useLocation()
   const form = useForm({ resolver: zodResolver(schema) })
   const [isGoogleRedirecting, setIsGoogleRedirecting] = useState(false)
+  const [googleError, setGoogleError] = useState('')
 
   const mutation = useMutation({
     mutationFn: async (data) => {
@@ -34,9 +35,19 @@ export default function LoginPage() {
     onError: (error) => applyApiFieldErrors(error, form.setError),
   })
 
-  const handleGoogleLogin = () => {
+  const handleGoogleLogin = async () => {
+    setGoogleError('')
     setIsGoogleRedirecting(true)
-    window.location.assign(`${import.meta.env.VITE_API_BASE_URL}/auth/google/redirect`)
+    try {
+      const toHex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+      const verifier = toHex(crypto.getRandomValues(new Uint8Array(32)))
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+      sessionStorage.setItem('beehouse.google.verifier', verifier)
+      window.location.assign(`${import.meta.env.VITE_API_BASE_URL}/auth/google/redirect?challenge=${toHex(new Uint8Array(digest))}`)
+    } catch {
+      setGoogleError('Không thể bắt đầu đăng nhập Google. Vui lòng thử lại hoặc đăng nhập bằng mật khẩu.')
+      setIsGoogleRedirecting(false)
+    }
   }
 
   const error = mutation.error ? getApiErrorMessage(mutation.error) : ''
@@ -52,6 +63,7 @@ export default function LoginPage() {
         )}
 
         {location.state?.error && !error && <p role="alert" className="mb-3 text-sm text-red-600">{location.state.error}</p>}
+        {googleError && <p role="alert" className="mb-3 text-sm text-red-600">{googleError}</p>}
 
         <label>
           Email

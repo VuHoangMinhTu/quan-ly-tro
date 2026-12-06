@@ -8,7 +8,6 @@ use App\Http\Requests\BoardingHouse\StoreBoardingHouseRequest;
 use App\Http\Requests\BoardingHouse\StoreBoardingHouseWithRoomsRequest;
 use App\Http\Requests\BoardingHouse\UpdateBoardingHouseRequest;
 use App\Models\BoardingHouse;
-use App\Models\Landlord;
 use App\Models\User;
 use App\Services\RoomOrderingService;
 use Illuminate\Database\QueryException;
@@ -136,8 +135,8 @@ class BoardingHouseController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        /** @var Landlord $landlord */
         $landlord = $user->landlord;
+        abort_if($landlord === null, 404);
 
         return $landlord->boardingHouses();
     }

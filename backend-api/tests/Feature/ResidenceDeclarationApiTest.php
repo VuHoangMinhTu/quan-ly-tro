@@ -130,10 +130,13 @@ class ResidenceDeclarationApiTest extends TestCase
         $this->getJson('/api/residence/boarding-houses')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.operational_role', 'MANAGER');
         $this->getJson("/api/residence/rooms/{$foreignRoom->id}/context")->assertNotFound();
         $this->actingAs($foreign, 'sanctum')->getJson("/api/residence-declarations/{$id}")->assertNotFound();
+        $this->getJson("/api/residence-declarations/{$id}/export")->assertNotFound();
         $this->actingAs($owner, 'sanctum')->getJson("/api/residence-declarations/{$id}")->assertOk();
         $room->boardingHouse->managers()->detach($manager->id);
         $this->actingAs($manager, 'sanctum')->getJson("/api/residence-declarations/{$id}")->assertNotFound();
+        $this->getJson("/api/residence-declarations/{$id}/export")->assertNotFound();
         $this->putJson("/api/residence-declarations/{$id}", $this->payload($room, $tenant, $member))->assertNotFound();
+        $this->assertDatabaseHas('residence_declarations', ['id' => $id, 'status' => 'DRAFT', 'snapshot' => null]);
     }
 
     public function test_foreign_room_and_invalid_state_do_not_create_or_change_snapshot(): void

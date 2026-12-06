@@ -69,7 +69,7 @@ class ServiceController extends Controller
 
     private function findOwnedBoardingHouse(Request $request, int $id): BoardingHouse
     {
-        return $request->user()->landlord->boardingHouses()->findOrFail($id);
+        return BoardingHouse::query()->whereHas('landlord', fn ($query) => $query->where('user_id', $request->user()->id))->findOrFail($id);
     }
 
     /** @param array<string, mixed> $data */
@@ -106,7 +106,7 @@ class ServiceController extends Controller
     private function findOwnedService(Request $request, int $id, bool $lockForUpdate = false): Service
     {
         return Service::query()
-            ->whereHas('boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->when($lockForUpdate, fn ($query) => $query->lockForUpdate())
             ->findOrFail($id);
     }

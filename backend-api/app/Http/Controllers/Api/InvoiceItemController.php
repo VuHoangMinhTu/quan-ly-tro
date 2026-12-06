@@ -84,12 +84,12 @@ class InvoiceItemController extends Controller
 
     private function invoice(Request $r, int $id): Invoice
     {
-        return Invoice::whereHas('room.boardingHouse', fn ($q) => $q->where('landlord_id', $r->user()->landlord->id))->findOrFail($id);
+        return Invoice::whereHas('room.boardingHouse.landlord', fn ($q) => $q->where('user_id', $r->user()->id))->findOrFail($id);
     }
 
     private function item(Request $r, int $id): InvoiceItem
     {
-        return InvoiceItem::whereHas('invoice.room.boardingHouse', fn ($q) => $q->where('landlord_id', $r->user()->landlord->id))->findOrFail($id);
+        return InvoiceItem::whereHas('invoice.room.boardingHouse.landlord', fn ($q) => $q->where('user_id', $r->user()->id))->findOrFail($id);
     }
 
     private function ensureFinancialsEditable(Invoice $i): void

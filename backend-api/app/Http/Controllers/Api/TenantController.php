@@ -23,7 +23,7 @@ class TenantController extends Controller
     public function index(TenantIndexRequest $request): JsonResponse
     {
         $filters = $request->validated();
-        $landlordId = $request->user()->landlord->id;
+        $landlordId = $this->landlord($request)->id;
 
         if (! empty($filters['boarding_house_id'])) {
             BoardingHouse::query()->where('landlord_id', $landlordId)
@@ -140,15 +140,20 @@ class TenantController extends Controller
         return ApiResponse::success(null, 'Xóa người thuê thành công.');
     }
 
-    private function landlordTenants(Request $request)
+    private function landlordTenants(Request $request): HasMany
+    {
+        return $this->landlord($request)->tenants();
+    }
+
+    private function landlord(Request $request): Landlord
     {
         /** @var User $user */
         $user = $request->user();
 
-        /** @var Landlord $landlord */
         $landlord = $user->landlord;
+        abort_if($landlord === null, 404);
 
-        return $landlord->tenants();
+        return $landlord;
     }
 
     private function findOwnedTenant(Request $request, int $id): Tenant

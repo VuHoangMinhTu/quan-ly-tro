@@ -7,17 +7,20 @@ use App\Http\Controllers\Controller;
 use App\Models\Invoice;
 use App\Models\LandlordPayOSConfig;
 use App\Services\PayOSService;
+use App\Services\SecurityEventLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use PayOS\Exceptions\WebhookException;
 
 class PayOSPaymentController extends Controller
 {
     public function store(Request $request, int $invoiceId, PayOSService $payos): JsonResponse
     {
+        $landlordId = $request->user()->landlord?->id;
+        abort_if($landlordId === null, 404);
+
         $invoice = Invoice::query()
-            ->whereHas('room.boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('room.boardingHouse', fn ($query) => $query->where('landlord_id', $landlordId))
             ->findOrFail($invoiceId);
 
         abort_unless(config('services.payos.new_requests_enabled', false), 503, 'PayOS đang tạm ngừng. Vui lòng dùng QR ngân hàng hoặc thanh toán thủ công.');
@@ -34,8 +37,8 @@ class PayOSPaymentController extends Controller
         abort_unless($fallbackId > 0, 404);
         try {
             $data = $payos->verifyWebhook($request->all());
-        } catch (WebhookException $exception) {
-            Log::warning('Rejected invalid payOS webhook signature.', ['exception' => $exception->getMessage()]);
+        } catch (WebhookException) {
+            SecurityEventLog::sampled('webhook_signature_invalid');
 
             return ApiResponse::error('Dữ liệu webhook payOS không hợp lệ.', null, 400);
         }
@@ -52,6 +55,8 @@ class PayOSPaymentController extends Controller
         try {
             $data = $payos->verifyWebhook($request->all(), $config);
         } catch (WebhookException) {
+            SecurityEventLog::sampled('webhook_signature_invalid');
+
             return ApiResponse::error('Dữ liệu webhook payOS không hợp lệ.', null, 400);
         }
         $payos->processVerifiedWebhook($data, (int) $config->landlord_id, (int) $config->id);

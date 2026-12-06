@@ -10,6 +10,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Services\BoardingHouseAccessService;
 use App\Services\InvoicePaymentService;
+use App\Services\SecurityEventLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,8 @@ class PaymentController extends Controller
             app(InvoicePaymentService::class)->recalculate($i);
         });
 
+        SecurityEventLog::manualPayment('created', $r->user()->id, $invoiceId);
+
         return ApiResponse::success(null, 'Ghi nhận thanh toán thành công.', 201);
     }
 
@@ -52,6 +55,8 @@ class PaymentController extends Controller
             app(InvoicePaymentService::class)->recalculate($i);
         });
 
+        SecurityEventLog::manualPayment('updated', $r->user()->id, $p->invoice_id);
+
         return ApiResponse::success(null, 'Cập nhật thanh toán thành công.');
     }
 
@@ -64,6 +69,8 @@ class PaymentController extends Controller
             $p->delete();
             app(InvoicePaymentService::class)->recalculate($i);
         });
+
+        SecurityEventLog::manualPayment('deleted', $r->user()->id, $p->invoice_id);
 
         return ApiResponse::success(null, 'Xóa thanh toán thành công.');
     }

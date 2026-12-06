@@ -15,10 +15,12 @@ use App\Models\User;
 use App\Services\PayOSService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
+use PayOS\Core\ObjectSerializer;
+use PayOS\Crypto\CryptoProvider;
 use PayOS\Exceptions\NotFoundException;
-use PayOS\Exceptions\WebhookException;
 use PayOS\Models\V2\PaymentRequests\CreatePaymentLinkResponse;
 use PayOS\Models\V2\PaymentRequests\PaymentLink;
 use PayOS\Models\V2\PaymentRequests\PaymentLinkStatus;
@@ -574,13 +576,10 @@ class PayOSApiTest extends TestCase
     {
         [, $invoice] = $this->ownerAndInvoice(3_000_000);
         $request = $this->paymentRequest($invoice, 3_000_000);
-        $data = $this->webhookData($request, 3_000_000);
-        $service = Mockery::mock(PayOSService::class)->makePartial();
-        $service->shouldReceive('verifyWebhook')->twice()->andReturn($data);
-        $this->app->instance(PayOSService::class, $service);
+        $payload = $this->signedWebhookPayload($request, 3_000_000);
 
-        $this->postJson('/api/webhooks/payos', ['code' => '00'])->assertOk()->assertJsonPath('success', true);
-        $this->postJson('/api/webhooks/payos', ['code' => '00'])->assertOk()->assertJsonPath('success', true);
+        $this->postJson('/api/webhooks/payos', $payload)->assertOk()->assertJsonPath('success', true);
+        $this->postJson('/api/webhooks/payos', $payload)->assertOk()->assertJsonPath('success', true);
 
         $this->assertDatabaseCount('payments', 1);
         $this->assertDatabaseHas('payments', [
@@ -597,16 +596,18 @@ class PayOSApiTest extends TestCase
 
     public function test_invalid_payos_webhook_does_not_create_a_payment(): void
     {
-        config(['services.payos.global_fallback_landlord_id' => 1]);
-        $service = Mockery::mock(PayOSService::class);
-        $service->shouldReceive('verifyWebhook')->once()->andThrow(new WebhookException('Invalid signature'));
-        $this->app->instance(PayOSService::class, $service);
+        Log::shouldReceive('warning')->once()->with('security.webhook_signature_invalid');
+        [, $invoice] = $this->ownerAndInvoice(3_000_000);
+        $request = $this->paymentRequest($invoice, 3_000_000);
+        $payload = $this->signedWebhookPayload($request, 3_000_000);
+        $payload['signature'] = str_repeat('0', 64);
 
-        $this->postJson('/api/webhooks/payos', ['code' => 'bad'])
-            ->assertStatus(400)
-            ->assertJsonPath('success', false);
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->postJson('/api/webhooks/payos', $payload)->assertBadRequest()->assertJsonPath('success', false);
+        }
 
         $this->assertDatabaseCount('payments', 0);
+        $this->assertSame('UNPAID', $invoice->fresh()->status);
     }
 
     public function test_unknown_order_code_is_acknowledged_without_creating_a_payment(): void
@@ -729,6 +730,19 @@ class PayOSApiTest extends TestCase
     private function webhookData(PayOSPaymentRequest $request, int $amount): WebhookData
     {
         return new WebhookData($request->order_code, $amount, 'Invoice', '123', 'PAYOS-REFERENCE-1', '2026-09-29T10:00:00+07:00', 'VND', $request->payment_link_id, '00', 'success');
+    }
+
+    private function signedWebhookPayload(PayOSPaymentRequest $request, int $amount): array
+    {
+        $data = ObjectSerializer::toArray($this->webhookData($request, $amount));
+
+        return [
+            'code' => '00',
+            'desc' => 'success',
+            'success' => true,
+            'data' => $data,
+            'signature' => (new CryptoProvider)->createSignatureFromObj($data, 'test-checksum'),
+        ];
     }
 
     private function reconciliationService(): PayOSService

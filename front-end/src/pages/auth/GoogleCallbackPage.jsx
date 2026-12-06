@@ -3,19 +3,13 @@ import { getApiErrorMessage } from '../../api/getApiErrorMessage'
 import { useEffect, useRef, useState } from 'react'
 import { completeLogin } from '../../api/authSession'
 import { getSession, isCurrentSession } from '../../api/session'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { exchangeGoogleCode } from '../../api/authApi'
 
-const debug = (message) => {
-  if (import.meta.env.DEV) {
-    console.log(message)
-  }
-}
-
 export default function GoogleCallbackPage() {
-  const [params] = useSearchParams()
+  const { hash } = useLocation()
   const navigate = useNavigate()
-  const code = params.get('code')
+  const code = new URLSearchParams(hash.slice(1)).get('code')
   const [error, setError] = useState('')
   const loginPromise = useRef(null)
 
@@ -29,13 +23,13 @@ export default function GoogleCallbackPage() {
     if (!loginPromise.current) {
       loginPromise.current = (async () => {
         const previousSession = getSession()
-        const response = await exchangeGoogleCode(code)
+        const verifier = sessionStorage.getItem('beehouse.google.verifier')
+        if (!verifier) return null
+        sessionStorage.removeItem('beehouse.google.verifier')
+        const response = await exchangeGoogleCode(code, verifier)
         const token = response.data.data.token
 
-        debug('Google exchange success')
-        const session = await completeLogin(token, previousSession)
-        debug('/me verified')
-        return session
+        return completeLogin(token, previousSession)
       })()
     }
 
@@ -43,8 +37,9 @@ export default function GoogleCallbackPage() {
       try {
         const session = await loginPromise.current
 
-        if (active && isCurrentSession(session)) {
-          debug('Navigating to dashboard')
+        if (active && !session) {
+          setError('Luồng đăng nhập Google không còn hiệu lực. Vui lòng thử lại.')
+        } else if (active && isCurrentSession(session)) {
           navigate('/dashboard', { replace: true })
         }
       } catch (requestError) {

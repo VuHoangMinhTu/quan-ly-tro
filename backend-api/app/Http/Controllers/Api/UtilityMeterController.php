@@ -69,14 +69,14 @@ class UtilityMeterController extends Controller
     private function room(Request $request, int $id, bool $lockForUpdate = false): Room
     {
         // Share the room lock with service assignment so eligibility and duplicate checks stay valid until saved.
-        return Room::whereHas('boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+        return Room::whereHas('boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->when($lockForUpdate, fn ($query) => $query->lockForUpdate())
             ->findOrFail($id);
     }
 
     private function meter(Request $request, int $id): UtilityMeter
     {
-        return UtilityMeter::whereHas('room.boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))->findOrFail($id);
+        return UtilityMeter::whereHas('room.boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))->findOrFail($id);
     }
 
     /**

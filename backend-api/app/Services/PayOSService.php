@@ -177,7 +177,7 @@ class PayOSService
             Log::error('Unable to create payOS payment request.', [
                 'invoice_id' => $invoice->id,
                 'order_code' => $request->order_code,
-                'exception' => $exception->getMessage(),
+                'exception_type' => $exception::class,
             ]);
 
             try {
@@ -216,7 +216,7 @@ class PayOSService
             Log::error('Unable to reconcile payOS payment request.', [
                 'invoice_id' => $request->invoice_id,
                 'order_code' => $request->order_code,
-                'exception' => $exception->getMessage(),
+                'exception_type' => $exception::class,
             ]);
 
             throw new PayOSReconciliationException(
@@ -407,7 +407,7 @@ class PayOSService
                 Log::warning('Unable to cancel stale payOS payment request; it remains locally stale.', [
                     'invoice_id' => $invoice->id,
                     'order_code' => $request->order_code,
-                    'exception' => $exception->getMessage(),
+                    'exception_type' => $exception::class,
                 ]);
             }
         }
@@ -445,7 +445,7 @@ class PayOSService
             } catch (\Throwable $exception) {
                 Log::error('Unable to cancel stale payOS payment request.', [
                     'order_code' => $staleRequest->order_code,
-                    'exception' => $exception->getMessage(),
+                    'exception_type' => $exception::class,
                 ]);
 
                 // A failed cancellation might still have succeeded remotely; query
@@ -724,7 +724,7 @@ class PayOSService
         try {
             return Carbon::parse($value);
         } catch (\Throwable) {
-            Log::warning('payOS webhook transaction time could not be parsed.', ['transaction_time' => $value]);
+            SecurityEventLog::sampled('webhook_transaction_time_invalid');
 
             return now();
         }

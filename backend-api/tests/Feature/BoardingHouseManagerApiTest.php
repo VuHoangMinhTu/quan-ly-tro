@@ -47,6 +47,26 @@ class BoardingHouseManagerApiTest extends TestCase
         $this->assertDatabaseHas('boarding_house_managers', ['boarding_house_id' => $house->id, 'user_id' => $manager->id]);
     }
 
+    public function test_foreign_owner_and_revoked_manager_cannot_change_assignments_or_profile(): void
+    {
+        [$owner, $house] = $this->owner();
+        [$foreignOwner] = $this->owner();
+        $manager = User::factory()->create();
+        $house->managers()->attach($manager->id);
+        $profile = "/api/boarding-houses/{$house->id}/residence-profile";
+        $assignments = "/api/boarding-houses/{$house->id}/managers";
+        $this->getJson($profile)->assertUnauthorized();
+        $this->actingAs($foreignOwner, 'sanctum')->putJson($assignments, ['manager_emails' => [$foreignOwner->email]])->assertNotFound();
+        $this->actingAs($manager, 'sanctum')->putJson($assignments, ['manager_emails' => [$manager->email]])->assertForbidden();
+        $this->getJson($profile)->assertOk();
+        $this->actingAs($owner, 'sanctum')->putJson($assignments, ['manager_emails' => []])->assertOk();
+        $this->actingAs($manager, 'sanctum')->putJson($profile, ['household_head_name' => 'Synthetic'])->assertNotFound();
+        $this->getJson($profile)->assertNotFound();
+        $this->assertDatabaseCount('boarding_house_managers', 0);
+        $this->assertNull($house->residenceProfile()->first());
+        $this->assertSame($owner->landlord->id, $house->fresh()->landlord_id);
+    }
+
     private function owner(): array
     {
         $user = User::factory()->create();
