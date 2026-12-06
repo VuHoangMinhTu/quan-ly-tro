@@ -26,13 +26,13 @@ final class ContractRenewalService
             $room = Room::query()->lockForUpdate()->findOrFail($accessible->room_id);
             $contract = Contract::query()->where('room_id', $room->id)->lockForUpdate()->findOrFail($id);
 
-            $this->check(!$contract->is_demo, 'status', 'Không thể gia hạn hợp đồng DEMO.');
+            $this->check(! $contract->is_demo, 'status', 'Không thể gia hạn hợp đồng DEMO.');
             $this->check(in_array($contract->status, ['ACTIVE', 'EXPIRED'], true), 'status',
                 'Chỉ gia hạn hợp đồng đang hiệu lực hoặc hết hạn; hợp đồng đã chấm dứt không được gia hạn.');
             $this->check($room->status !== 'INACTIVE', 'room_id', 'Phòng đã ngừng sử dụng; không thể gia hạn.');
             $this->check($contract->end_date !== null, 'end_date', 'Hợp đồng không có thời hạn kết thúc để gia hạn.');
-            $this->check(!DB::table('contract_terminations')->where('contract_id', $id)->exists()
-                && !DB::table('contract_settlements')->where('contract_id', $id)->exists(), 'status',
+            $this->check(! DB::table('contract_terminations')->where('contract_id', $id)->exists()
+                && ! DB::table('contract_settlements')->where('contract_id', $id)->exists(), 'status',
                 'Hợp đồng đã bắt đầu trả phòng/quyết toán. Hãy kiểm tra hồ sơ, không thể gia hạn trực tiếp.');
 
             $reason = trim($data['reason']);
@@ -56,7 +56,7 @@ final class ContractRenewalService
                 ->where(function ($query) use ($old) {
                     $query->whereNull('end_date')->orWhereDate('end_date', '>', $old);
                 })->exists();
-            $this->check(!$conflict, 'new_end_date',
+            $this->check(! $conflict, 'new_end_date',
                 'Thời gian gia hạn trùng hợp đồng khác tại phòng/giường này. Vui lòng đối chiếu trước khi tiếp tục.');
 
             $statusBefore = $contract->status;

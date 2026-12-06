@@ -4,6 +4,4 @@ namespace App\Exceptions;
 
 use RuntimeException;
 
-class InvoiceFinancialEditException extends RuntimeException
-{
-}
+class InvoiceFinancialEditException extends RuntimeException {}

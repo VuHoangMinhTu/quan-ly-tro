@@ -59,6 +59,7 @@ class ContractOpeningCheckIn
                     throw ValidationException::withMessages(['utility_openings' => 'CHECK_IN hiện có khác chỉ số đầu hợp đồng. Phải đối soát lịch sử, không ghi đè.']);
                 }
                 $count++;
+
                 continue;
             }
             $this->evidence->checkpoint($meter, [

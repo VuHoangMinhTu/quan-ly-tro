@@ -117,8 +117,10 @@ class ContractSettlementPolicy
 
     public function assertRoomReviewComplete(Room $room, string $period): void
     {
-        $cases = DB::table('contract_settlements')->whereIn('contract_id', $room->contracts()->select('id'))->where('billing_period', $period)->where(function ($q) { $q->where('collection_policy', 'NO_NEW_AUTO_RECEIVABLES')
-                    ->orWhere('invoice_review_status', 'NEEDS_INVOICE_REVIEW'); })->get();
+        $cases = DB::table('contract_settlements')->whereIn('contract_id', $room->contracts()->select('id'))->where('billing_period', $period)->where(function ($q) {
+            $q->where('collection_policy', 'NO_NEW_AUTO_RECEIVABLES')
+                ->orWhere('invoice_review_status', 'NEEDS_INVOICE_REVIEW');
+        })->get();
         foreach ($cases as $case) {
             if ($case->collection_policy === 'NO_NEW_AUTO_RECEIVABLES') {
                 $this->abandoned($case->contract_id, $period);

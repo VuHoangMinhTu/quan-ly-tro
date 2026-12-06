@@ -96,7 +96,7 @@ class BillingV2Controller extends Controller
             ->whereIn('room_id', $roomIds)->where('is_active', true)->orderBy('id')->get();
         $meterIds = $meters->pluck('id');
         $latestCheckpoints = DB::table('utility_checkpoints')->whereIn('utility_meter_id', $meterIds)
-            ->whereIn('kind', ['PERIOD_BOUNDARY', 'CHECK_IN', 'CHECK_OUT']) /* BEHOUSE_LEDGER_HANDOVER_POINTS_20261124 */->orderByDesc('revision')->get()
+            ->whereIn('kind', ['PERIOD_BOUNDARY', 'CHECK_IN', 'CHECK_OUT']) /* BEHOUSE_LEDGER_HANDOVER_POINTS_20261124 */ ->orderByDesc('revision')->get()
             ->unique(fn ($point) => $point->utility_meter_id.':'.$point->scope_key)->values();
         $periods = DB::table('utility_billing_periods')->whereIn('utility_meter_id', $meterIds)
             ->where('billing_period', '>=', $from)->where('billing_period', '<', $until)->get();

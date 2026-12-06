@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+
 // là bảng dùng để lưu các bậc giá cho một dịch vụ có cách tính TIERED —  là tính theo bậc thang.
 
 /** Ví dụ: Dịch vụ điện có cách tính TIERED như sau:

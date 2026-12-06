@@ -26,6 +26,7 @@ final class ContractRenewalApiTest extends TestCase
         $bed = $room->beds()->create(['bed_code' => 'G01', 'monthly_rent' => 2500000]);
         $contract->forceFill(['contract_type' => 'DORM_BED', 'bed_id' => $bed->id])->save();
         $owner = $room->boardingHouse->landlord->user;
+
         return [$contract->fresh(), $owner, $room, $bed];
     }
 

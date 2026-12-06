@@ -27,8 +27,9 @@ final class ContractMonthlyCycle
 
     private static function anniversary(DateTimeImmutable $origin, int $months): DateTimeImmutable
     {
-        $target = $origin->modify('first day of this month')->modify('+' . $months . ' months');
+        $target = $origin->modify('first day of this month')->modify('+'.$months.' months');
         $day = min((int) $origin->format('d'), (int) $target->format('t'));
+
         return $target->setDate((int) $target->format('Y'), (int) $target->format('m'), $day);
     }
 
@@ -36,6 +37,7 @@ final class ContractMonthlyCycle
     {
         $value = substr($value, 0, 10);
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+
         return $date && $date->format('Y-m-d') === $value ? $date : null;
     }
 }

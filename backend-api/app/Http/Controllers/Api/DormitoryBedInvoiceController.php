@@ -15,8 +15,7 @@ final class DormitoryBedInvoiceController extends Controller
     /** Create or read the draft for ONE KTX bed contract, not the whole room. */
     public function store(Request $request, int $id, DormitoryBedBilling $billing): JsonResponse
     {
-        $contract = Contract::whereHas('room.boardingHouse.landlord', fn ($query) =>
-            $query->where('user_id', $request->user()->id))->findOrFail($id);
+        $contract = Contract::whereHas('room.boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))->findOrFail($id);
         $data = $request->validate([
             'billing_period' => ['required', 'date_format:Y-m-01'],
             'confirmation' => ['sometimes', 'array'],

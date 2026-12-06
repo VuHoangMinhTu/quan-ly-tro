@@ -4,8 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\BoardingHouse;
 use App\Models\Landlord;
-use App\Models\User;
 use App\Models\Tenant;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 

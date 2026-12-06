@@ -226,6 +226,7 @@ class BillingV2Evidence
             if ($data['event'] !== 'RECEIVED' && DB::table('contract_settlements')->where('contract_id', $contract->id)->exists()) {
                 DB::table('contract_settlements')->where('contract_id', $contract->id)->update(['deposit_status' => BigDecimal::of($this->heldDeposit($contract))->isZero() ? 'SETTLED_BY_OWNER' : 'PENDING_MANUAL_REVIEW', 'updated_at' => now()]);
             }
+
             return $id;
         }, 3);
     }

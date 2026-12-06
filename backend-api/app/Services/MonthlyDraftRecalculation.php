@@ -97,19 +97,19 @@ class MonthlyDraftRecalculation
         $invoices = Invoice::withTrashed()->where('room_id', $room->id)->whereDate('billing_period', $period)
             ->when($onlyContractId !== null, fn ($query) => $query->where('contract_id', $onlyContractId))
             ->orderBy('id')->get()->map(function ($invoice) use ($identities) {
-            $items = $invoice->items()->orderBy('id')->get()->map(function ($item) use ($identities) {
-                $data = $item->only(['type', 'description', 'quantity', 'unit', 'unit_price', 'amount', 'source', 'tax_rate']);
-                if ($identities || $item->source === 'MANUAL') {
-                    $data['id'] = $item->id;
-                }
+                $items = $invoice->items()->orderBy('id')->get()->map(function ($item) use ($identities) {
+                    $data = $item->only(['type', 'description', 'quantity', 'unit', 'unit_price', 'amount', 'source', 'tax_rate']);
+                    if ($identities || $item->source === 'MANUAL') {
+                        $data['id'] = $item->id;
+                    }
 
-                return $data;
-            })->sortBy(fn ($item) => json_encode($item))->values()->all();
-            $composition = DB::table('monthly_invoice_compositions')->where('invoice_id', $invoice->id)->first();
+                    return $data;
+                })->sortBy(fn ($item) => json_encode($item))->values()->all();
+                $composition = DB::table('monthly_invoice_compositions')->where('invoice_id', $invoice->id)->first();
 
-            return [...$invoice->only(['id', 'contract_id', 'invoice_code', 'billing_period', 'status', 'issued_at', 'subtotal', 'discount_amount', 'total_amount', 'paid_amount', 'note']), 'items' => $items,
-                'evidence' => $composition ? json_decode($composition->snapshot, true) : null, 'confirmation' => $composition ? json_decode($composition->confirmation, true) : null];
-        })->all();
+                return [...$invoice->only(['id', 'contract_id', 'invoice_code', 'billing_period', 'status', 'issued_at', 'subtotal', 'discount_amount', 'total_amount', 'paid_amount', 'note']), 'items' => $items,
+                    'evidence' => $composition ? json_decode($composition->snapshot, true) : null, 'confirmation' => $composition ? json_decode($composition->confirmation, true) : null];
+            })->all();
         $cycles = DB::table('utility_billing_periods')->whereIn('utility_meter_id', $room->utilityMeters()->withTrashed()->select('id'))->where('billing_period', $period)->orderBy('utility_meter_id')->get();
 
         return ['scope_contract_id' => $onlyContractId, 'invoices' => $invoices, 'meters' => $cycles->map(fn ($cycle) => json_decode($cycle->snapshot, true))->all(),

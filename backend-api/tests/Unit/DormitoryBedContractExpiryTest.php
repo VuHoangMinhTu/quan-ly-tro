@@ -11,12 +11,13 @@ final class DormitoryBedContractExpiryTest extends TestCase
 {
     private function contract(string $endDate): Contract
     {
-        $contract = new Contract();
+        $contract = new Contract;
         $contract->forceFill([
             'contract_code' => 'KTX-EXPIRY-TEST',
             'start_date' => '2026-11-02',
             'end_date' => $endDate,
         ]);
+
         return $contract;
     }
 
