@@ -41,19 +41,33 @@ class StoreRoomTenantRequest extends FormRequest
 
     private function validateBedAssignment(Validator $validator, ?Room $room): void
     {
-        if (! $room) return;
+        if (! $room) {
+            return;
+        }
         $bedId = $this->input('bed_id');
         if ($room->room_type !== 'DORMITORY') {
-            if ($bedId !== null) $validator->errors()->add('bed_id', 'Phòng trọ thường không phân giường.');
+            if ($bedId !== null) {
+                $validator->errors()->add('bed_id', 'Phòng trọ thường không phân giường.');
+            }
+
             return;
         }
         if (! $bedId) {
-            if ($this->input('status') === 'ACTIVE') $validator->errors()->add('bed_id', 'Vui lòng chọn giường cho người ở KTX.');
+            if ($this->input('status') === 'ACTIVE') {
+                $validator->errors()->add('bed_id', 'Vui lòng chọn giường cho người ở KTX.');
+            }
+
             return;
         }
         $bed = $room->beds()->find($bedId);
-        if (! $bed || ($this->input('status') === 'ACTIVE' && $bed->status === 'MAINTENANCE')) { $validator->errors()->add('bed_id', 'Giường không hợp lệ hoặc đang bảo trì.'); return; }
-        if ($this->input('status') === 'ACTIVE' && $bed->roomTenants()->where('status', 'ACTIVE')->exists()) $validator->errors()->add('bed_id', 'Giường này đã có người ở.');
+        if (! $bed || ($this->input('status') === 'ACTIVE' && $bed->status === 'MAINTENANCE')) {
+            $validator->errors()->add('bed_id', 'Giường không hợp lệ hoặc đang bảo trì.');
+
+            return;
+        }
+        if ($this->input('status') === 'ACTIVE' && $bed->roomTenants()->where('status', 'ACTIVE')->exists()) {
+            $validator->errors()->add('bed_id', 'Giường này đã có người ở.');
+        }
     }
 
     private function ownedRoom(): ?Room

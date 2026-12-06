@@ -59,14 +59,14 @@ class UtilityReadingController extends Controller
     {
         abort_unless($request->user()->landlord, 404);
 
-        return UtilityMeter::whereHas('room.boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))->findOrFail($id);
+        return UtilityMeter::whereHas('room.boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))->findOrFail($id);
     }
 
     private function reading(Request $request, int $id): UtilityReading
     {
         abort_unless($request->user()->landlord, 404);
 
-        return UtilityReading::whereHas('meter.room.boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))->findOrFail($id);
+        return UtilityReading::whereHas('meter.room.boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))->findOrFail($id);
     }
 
     private function ensureLegacyWriteAllowed(UtilityMeter $meter): void

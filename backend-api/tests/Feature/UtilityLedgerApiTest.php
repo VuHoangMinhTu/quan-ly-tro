@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Contract;
-use App\Models\Invoice;
 use App\Models\Service;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;

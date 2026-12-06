@@ -85,6 +85,9 @@ class ExistingBoardingHouseBulkRoomsApiTest extends TestCase
 
         $this->postJson($url, $payload)->assertUnauthorized();
         $this->actingAsOwner($this->owner())->postJson($url, $payload)->assertNotFound();
+        $manager = User::factory()->create();
+        $house->managers()->attach($manager->id);
+        $this->actingAs($manager, 'sanctum')->postJson($url, $payload)->assertNotFound();
         $this->assertDatabaseCount('rooms', 0);
     }
 

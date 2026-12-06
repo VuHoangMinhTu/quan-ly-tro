@@ -4,13 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Custom\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Models\Bed;
 use App\Services\BoardingHouseAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use App\Models\Bed;
 
 class BedController extends Controller
 {

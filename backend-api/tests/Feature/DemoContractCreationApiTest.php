@@ -188,14 +188,17 @@ class DemoContractCreationApiTest extends TestCase
     public function test_new_google_accounts_receive_demo_and_existing_full_accounts_keep_full(): void
     {
         $provider = $this->mock(GoogleProvider::class);
-        $provider->shouldReceive('stateless')->twice()->andReturnSelf();
-        $provider->shouldReceive('user')->twice()->andReturn((new GoogleUser)->map(['id' => 'synthetic-google-id', 'name' => 'Google Test', 'email' => 'google@example.invalid', 'avatar' => null]));
+        $provider->shouldReceive('enablePKCE')->twice()->andReturnSelf();
+        $provider->shouldReceive('user')->twice()->andReturn((new GoogleUser)->setRaw(['email_verified' => true])->map(['id' => 'synthetic-google-id', 'name' => 'Google Test', 'email' => 'beehouse-test@gmail.com', 'avatar' => null]));
         Socialite::shouldReceive('driver')->with('google')->twice()->andReturn($provider);
-        $this->get('/api/auth/google/callback')->assertRedirect();
-        $user = User::where('email', 'google@example.invalid')->firstOrFail();
+        $flow = ['challenge' => hash('sha256', str_repeat('a', 64)), 'expires_at' => now()->addMinute()->timestamp];
+        $this->withSession(['state' => 'first-state', 'google_login_flow' => $flow])
+            ->get('/api/auth/google/callback?state=first-state')->assertRedirectContains('#code=');
+        $user = User::where('email', 'beehouse-test@gmail.com')->firstOrFail();
         $this->assertSame('DEMO', $user->contract_access);
         $user->forceFill(['contract_access' => 'FULL'])->save();
-        $this->get('/api/auth/google/callback')->assertRedirect();
+        $this->withSession(['state' => 'second-state', 'google_login_flow' => $flow])
+            ->get('/api/auth/google/callback?state=second-state')->assertRedirectContains('#code=');
         $this->assertSame('FULL', $user->fresh()->contract_access);
     }
 }

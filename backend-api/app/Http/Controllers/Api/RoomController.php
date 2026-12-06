@@ -238,16 +238,15 @@ class RoomController extends Controller
 
     private function findOwnedBoardingHouse(Request $request, int $boardingHouseId): BoardingHouse
     {
-        return $request->user()->landlord->boardingHouses()->findOrFail($boardingHouseId);
+        return BoardingHouse::query()
+            ->whereHas('landlord', fn ($query) => $query->where('user_id', $request->user()->id))
+            ->findOrFail($boardingHouseId);
     }
 
     private function findOwnedRoom(Request $request, int $id): Room
     {
         return Room::query()
-            ->whereHas('boardingHouse', fn ($query) => $query->where(
-                'landlord_id',
-                $request->user()->landlord->id
-            ))
+            ->whereHas('boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->findOrFail($id);
     }
 }

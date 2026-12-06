@@ -11,31 +11,35 @@ use Illuminate\Support\Facades\DB;
 class AuditBillingV2Readiness extends Command
 {
     protected $signature = 'beehouse:audit-billing-v2 {roomId : Room database ID} {--month=2026-11 : Billing month YYYY-MM}';
+
     protected $description = 'Read-only diagnosis of contract service prices, meter checkpoints and CHECK_IN evidence.';
 
     public function handle(): int
     {
         if (! app()->environment('local')) {
             $this->error('Only permitted in APP_ENV=local. No data changed.');
+
             return self::FAILURE;
         }
 
         $month = (string) $this->option('month');
         if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
             $this->error('Use --month=YYYY-MM');
+
             return self::FAILURE;
         }
 
-        $start = CarbonImmutable::parse($month . '-01')->startOfMonth();
+        $start = CarbonImmutable::parse($month.'-01')->startOfMonth();
         $end = $start->addMonth();
         $room = Room::query()->with(['utilityMeters.service', 'contracts.agreedServices'])->find((int) $this->argument('roomId'));
         if (! $room) {
             $this->error('Room not found. Check room database ID.');
+
             return self::FAILURE;
         }
 
-        $this->info('READ ONLY / Room ID ' . $room->id . ' / code ' . $room->room_code . ' / invoice month ' . $month);
-        $this->line('Date window for finding relevant contracts: ' . $start->toDateString() . ' through ' . $end->toDateString() . ' (exclusive)');
+        $this->info('READ ONLY / Room ID '.$room->id.' / code '.$room->room_code.' / invoice month '.$month);
+        $this->line('Date window for finding relevant contracts: '.$start->toDateString().' through '.$end->toDateString().' (exclusive)');
         $contracts = $room->contracts->filter(fn ($c) => in_array($c->status, ['ACTIVE', 'EXPIRED', 'TERMINATED'], true)
             && $c->start_date && $c->start_date->toDateString() < $end->toDateString()
             && (! $c->end_date || $c->end_date->toDateString() >= $start->toDateString()))->values();
@@ -52,7 +56,7 @@ class AuditBillingV2Readiness extends Command
         foreach ($meters as $meter) {
             $service = $meter->service;
             $this->newLine();
-            $this->info('Meter #' . $meter->id . ' / ' . $service->type . ' / service_id=' . $meter->service_id . ' / service=' . $service->name);
+            $this->info('Meter #'.$meter->id.' / '.$service->type.' / service_id='.$meter->service_id.' / service='.$service->name);
             $checkpoints = DB::table('utility_checkpoints')->where('utility_meter_id', $meter->id)
                 ->where('observed_at', '>=', $start->subMonth()->format('Y-m-d H:i:s'))
                 ->where('observed_at', '<=', $end->addMonth()->format('Y-m-d H:i:s'))
@@ -61,9 +65,9 @@ class AuditBillingV2Readiness extends Command
                 $checkpoints->map(fn ($p) => [$p->kind, $p->contract_id ?? '-', $p->observed_at, $p->reading_value, $p->revision])->all());
             foreach ($contracts as $contract) {
                 $terms = $contract->agreedServices->where('service_id', $meter->service_id)->values();
-                $this->line('Contract #' . $contract->id . ' matching price rows: ' . $terms->count());
+                $this->line('Contract #'.$contract->id.' matching price rows: '.$terms->count());
                 if ($terms->isEmpty()) {
-                    $this->error('MISSING: contract service_id=' . $meter->service_id . ' not found in this contract.');
+                    $this->error('MISSING: contract service_id='.$meter->service_id.' not found in this contract.');
                     $this->comment('Check contract Services and its agreed price snapshot, NOT the current service price alone.');
                 }
                 foreach ($terms as $term) {
@@ -77,12 +81,13 @@ class AuditBillingV2Readiness extends Command
                 }
                 $hasIn = DB::table('utility_checkpoints')->where('utility_meter_id', $meter->id)
                     ->where('contract_id', $contract->id)->where('kind', 'CHECK_IN')->exists();
-                $this->line('  CHECK_IN present: ' . ($hasIn ? 'yes' : 'NO'));
+                $this->line('  CHECK_IN present: '.($hasIn ? 'yes' : 'NO'));
             }
         }
 
         $this->newLine();
         $this->info('Audit completed. No database rows changed. Do not paste DB secrets into chat.');
+
         return self::SUCCESS;
     }
 }

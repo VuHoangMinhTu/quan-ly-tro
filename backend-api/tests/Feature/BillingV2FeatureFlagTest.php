@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Contract;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -60,7 +61,7 @@ class BillingV2FeatureFlagTest extends TestCase
     {
         config(['billing.v2_enabled' => true]);
 
-        $contract = \App\Models\Contract::factory()->create();
+        $contract = Contract::factory()->create();
         $room = $contract->room;
 
         $other = User::factory()->create();

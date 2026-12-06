@@ -23,7 +23,9 @@ class FloorController extends Controller
     public function store(Request $request, int $boardingHouseId): JsonResponse
     {
         $house = $this->access->house($request->user(), $boardingHouseId);
-        if (is_string($request->input('name'))) $request->merge(['name' => trim($request->input('name'))]);
+        if (is_string($request->input('name'))) {
+            $request->merge(['name' => trim($request->input('name'))]);
+        }
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('floors')->where('boarding_house_id', $house->id)],
             'sort_order' => ['nullable', 'integer', 'min:0'],

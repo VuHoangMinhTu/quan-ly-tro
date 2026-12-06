@@ -6,10 +6,10 @@ use App\Custom\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\RoomTenant\StoreRoomTenantRequest;
 use App\Http\Requests\RoomTenant\UpdateRoomTenantRequest;
+use App\Models\Bed;
 use App\Models\Room;
 use App\Models\RoomTenant;
 use App\Models\Tenant;
-use App\Models\Bed;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -88,7 +88,9 @@ class RoomTenantController extends Controller
             $bedId = $membership->bed_id;
             $wasActive = $membership->status === 'ACTIVE';
             $membership->delete();
-            if ($bedId && $wasActive) Bed::query()->whereKey($bedId)->where('status', 'OCCUPIED')->update(['status' => 'AVAILABLE']);
+            if ($bedId && $wasActive) {
+                Bed::query()->whereKey($bedId)->where('status', 'OCCUPIED')->update(['status' => 'AVAILABLE']);
+            }
         });
 
         return ApiResponse::success(null, 'Xóa người ở trong phòng thành công.');
@@ -97,7 +99,7 @@ class RoomTenantController extends Controller
     private function findOwnedRoom(Request $request, int $id): Room
     {
         return Room::query()
-            ->whereHas('boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->findOrFail($id);
     }
 
@@ -113,14 +115,14 @@ class RoomTenantController extends Controller
     private function findOwnedTenant(Request $request, int $id): Tenant
     {
         return Tenant::query()
-            ->where('landlord_id', $request->user()->landlord->id)
+            ->whereHas('landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->findOrFail($id);
     }
 
     private function findOwnedRoomTenant(Request $request, int $id): RoomTenant
     {
         return RoomTenant::query()
-            ->whereHas('room.boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('room.boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->findOrFail($id);
     }
 }

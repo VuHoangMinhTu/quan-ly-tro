@@ -48,14 +48,14 @@ class ServicePriceTierController extends Controller
     private function findOwnedService(Request $request, int $id): Service
     {
         return Service::query()
-            ->whereHas('boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->findOrFail($id);
     }
 
     private function findOwnedTier(Request $request, int $id): ServicePriceTier
     {
         return ServicePriceTier::query()
-            ->whereHas('service.boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('service.boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->findOrFail($id);
     }
 }

@@ -1,6 +1,7 @@
 # BeeHouse — Hướng dẫn cho AI/Codex
 
 Áp dụng cho toàn bộ repository. Tài liệu nghiệp vụ chính: [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md).
+Quy tắc bảo mật và trạng thái kiểm chứng nằm trong [docs/SECURITY.md](docs/SECURITY.md).
 
 ## 1. Trước khi trả lời hoặc sửa code
 - Đọc quy tắc nghiệp vụ liên quan, README, tài liệu kiến trúc và hướng dẫn AGENTS.md ở thư mục con (nếu có).

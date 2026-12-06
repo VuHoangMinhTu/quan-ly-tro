@@ -188,5 +188,4 @@ class InvoiceDraftHardDeleteTest extends TestCase
         $this->assertNotNull(Invoice::find($other->id));
         $this->assertDatabaseCount('monthly_invoice_compositions', 1);
     }
-
 }

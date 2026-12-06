@@ -55,7 +55,16 @@ class TenantImportService
             'payload' => $rows, 'expires_at' => now()->addHour(),
         ]);
 
-        return ['token' => $token, 'expires_at' => $session->expires_at->toIso8601String(), 'summary' => $this->summary($rows), 'rows' => $rows];
+        $previewRows = array_map(function (array $row): array {
+            $identity = $row['data']['identity_number'];
+            $row['data']['identity_number'] = is_string($identity) && preg_match('/\A(?:[0-9]{9}|[0-9]{12})\z/', $identity)
+                ? '••••'.substr($identity, -4)
+                : null;
+
+            return $row;
+        }, $rows);
+
+        return ['token' => $token, 'expires_at' => $session->expires_at->toIso8601String(), 'summary' => $this->summary($rows), 'rows' => $previewRows];
     }
 
     public function confirm(User $user, string $token, array $selected, bool $acceptWarnings): array

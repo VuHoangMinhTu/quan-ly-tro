@@ -109,7 +109,7 @@ class VerifyEmailNotificationTest extends TestCase
         $user = User::factory()->unverified()->create();
 
         $this->postJson('/api/email/verification-notification', ['email' => $user->email])
-            ->assertOk()->assertJsonPath('message', 'Gửi email xác minh thành công.');
+            ->assertOk()->assertJsonPath('message', 'Nếu tài khoản cần xác minh, BeeHouse đã gửi email xác minh.');
 
         Notification::assertSentTo($user, VerifyEmailNotification::class, function (VerifyEmailNotification $notification) use ($user): bool {
             $mail = $notification->toMail($user);

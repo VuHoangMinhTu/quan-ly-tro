@@ -22,6 +22,7 @@ class ContractOpeningCheckInTest extends TestCase
         $contract->agreedServices()->create(['service_id' => $service->id, 'service_name' => 'Điện', 'service_type' => 'ELECTRICITY', 'billing_method' => 'PER_UNIT', 'unit' => 'kWh', 'base_price' => 3800, 'is_active' => true, 'effective_from' => '2026-11-04']);
         $meter = $room->utilityMeters()->create(['service_id' => $service->id, 'initial_reading' => 0, 'is_active' => true]);
         $contract->utilityOpenings()->create(['utility_meter_id' => $meter->id, 'service_id' => $service->id, 'service_name' => 'Điện', 'unit' => 'kWh', 'opening_reading' => 100, 'reading_date' => '2026-11-04']);
+
         return [$contract, $meter, $room->boardingHouse->landlord->user];
     }
 
@@ -40,7 +41,10 @@ class ContractOpeningCheckInTest extends TestCase
         [$contract, $meter, $actor] = $this->fixture();
         DB::table('utility_checkpoints')->insert(['utility_meter_id' => $meter->id, 'contract_id' => $contract->id, 'kind' => 'CHECK_IN', 'scope_key' => 'CHECK_IN:'.$contract->id, 'revision' => 1, 'observed_at' => '2026-11-04 10:00:00', 'reading_value' => 99, 'confirmed_by' => $actor->id, 'created_at' => now()]);
         $this->expectException(ValidationException::class);
-        try { app(ContractOpeningCheckIn::class)->sync($contract, $actor->id); }
-        finally { $this->assertSame(1, DB::table('utility_checkpoints')->count()); }
+        try {
+            app(ContractOpeningCheckIn::class)->sync($contract, $actor->id);
+        } finally {
+            $this->assertSame(1, DB::table('utility_checkpoints')->count());
+        }
     }
 }

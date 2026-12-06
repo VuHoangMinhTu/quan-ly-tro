@@ -34,6 +34,7 @@ class DormitoryBedIndependentInvoiceTest extends TestCase
         $owner = $room->boardingHouse->landlord->user;
         $this->actingAs($owner, 'sanctum');
         config(['billing.v2_pilot_user_ids' => [$owner->id]]);
+
         return [$room, $a, $b];
     }
 

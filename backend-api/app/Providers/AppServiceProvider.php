@@ -34,11 +34,42 @@ class AppServiceProvider extends ServiceProvider
         });
         // Configuration is available here (not yet during console middleware setup).
         TrustProxies::at(config('signing.trusted_proxies', []));
+        $this->registerSecurityLimiters();
         foreach (['signing-public' => 60, 'signing-otp' => 5, 'signing-verify' => 15] as $name => $max) {
             RateLimiter::for($name, fn (Request $request) => [
                 Limit::perMinute($max)->by($name.'|'.$request->ip()),
                 Limit::perMinute($max)->by($name.'|'.hash('sha256', (string) ($request->route('token') ?? $request->user()?->id))),
             ]);
+        }
+    }
+
+    private function registerSecurityLimiters(): void
+    {
+        $limits = config('security.limits');
+        foreach ([
+            'login' => ['login_ip', 1],
+            'register' => ['register_ip', 10],
+            'google-redirect' => ['google_redirect_ip', 1],
+            'google-callback' => ['google_callback_ip', 1],
+            'google-exchange' => ['google_exchange_ip', 1],
+        ] as $name => [$key, $minutes]) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute(max(1, $limits[$key]), $minutes)->by($request->ip()));
+        }
+
+        foreach (['forgot' => 10, 'resend' => 5, 'reset' => 10] as $name => $minutes) {
+            RateLimiter::for($name.'-auth', function (Request $request) use ($limits, $name, $minutes): array {
+                $email = $request->input('email');
+                $emailKey = hash_hmac('sha256', is_string($email) ? mb_strtolower(trim($email)) : '', config('app.key'));
+
+                return [
+                    Limit::perMinute(max(1, $limits[$name.'_ip']), $minutes)->by('ip:'.$request->ip()),
+                    Limit::perMinute(max(1, $limits[$name.'_email']), $minutes)->by('email:'.$emailKey),
+                ];
+            });
+        }
+
+        foreach (['authenticated-api' => 'api_user', 'bulk-rooms' => 'bulk_user', 'private-export' => 'export_user'] as $name => $key) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute(max(1, $limits[$key]))->by((string) $request->user()->getAuthIdentifier()));
         }
     }
 }

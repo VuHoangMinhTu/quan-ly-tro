@@ -30,12 +30,11 @@ final class DormitoryBedBilling
         $day = (int) $origin->format('d');
         $start = $base->day(min($day, $base->daysInMonth));
         $end = $next->day(min($day, $next->daysInMonth));
-$this->check(
-    $start->toDateString() >= $origin->toDateString(),
-    'billing_period',
-    'Tháng hóa đơn trước ngày bắt đầu hợp đồng.'
-);
-
+        $this->check(
+            $start->toDateString() >= $origin->toDateString(),
+            'billing_period',
+            'Tháng hóa đơn trước ngày bắt đầu hợp đồng.'
+        );
 
         // The end date is the boundary for starting a NEW rental cycle.
         // A contract ending on Dec 2 covers Nov 2-Dec 2, not Dec 2-Jan 2.
@@ -48,6 +47,7 @@ $this->check(
                 .'. Vui lòng vào mục Hợp đồng để gia hạn đến ít nhất '.$end->format('d/m/Y')
                 .' hoặc bỏ qua kỳ thu này.'
         );
+
         return [$start, $end];
     }
 
@@ -72,7 +72,7 @@ $this->check(
             $effectiveEnd = $termination?->actual_ended_at;
             $this->check($effectiveEnd === null || $effectiveEnd > $start->format('Y-m-d H:i:s'),
                 'billing_period', 'Hợp đồng đã kết thúc trước kỳ thu này.');
-            $this->check(!$contract->end_date || $contract->end_date->greaterThanOrEqualTo($start),
+            $this->check(! $contract->end_date || $contract->end_date->greaterThanOrEqualTo($start),
                 'billing_period', 'Hợp đồng đã hết hạn trước kỳ thu này.');
             $partial = ($effectiveEnd && $effectiveEnd < $end->format('Y-m-d H:i:s'))
                 || ($contract->end_date && $contract->end_date->format('Y-m-d') < $end->subDay()->format('Y-m-d'));
@@ -82,7 +82,7 @@ $this->check(
                 $invoice = $existing->first();
                 $record = DB::table('monthly_invoice_compositions')->where('invoice_id', $invoice->id)->first();
                 // Never alter issued, paid, legacy, cancelled or deleted documents here.
-                $this->check($existing->count() === 1 && !$invoice->deleted_at && $record !== null,
+                $this->check($existing->count() === 1 && ! $invoice->deleted_at && $record !== null,
                     'invoice_review', 'Hợp đồng đã có hóa đơn trong kỳ; cần đối soát, không tự tạo trùng.');
                 $snapshot = json_decode($record->snapshot, true);
                 $this->check(($snapshot['engine'] ?? null) === self::ENGINE,
@@ -90,11 +90,12 @@ $this->check(
                 $savedConfirmation = json_decode($record->confirmation, true) ?? [];
                 $this->check($confirmation === [] || $confirmation == $savedConfirmation,
                     'confirmations', 'Hóa đơn đã tồn tại với thỏa thuận khác; hãy dùng tính lại bản nháp.');
-                if ($invoice->status === 'DRAFT' && !$invoice->issued_at
-                    && BigDecimal::of($invoice->paid_amount)->isZero() && !$invoice->payments()->exists()
-                    && !$invoice->payosPaymentRequests()->exists()) {
+                if ($invoice->status === 'DRAFT' && ! $invoice->issued_at
+                    && BigDecimal::of($invoice->paid_amount)->isZero() && ! $invoice->payments()->exists()
+                    && ! $invoice->payosPaymentRequests()->exists()) {
                     $this->assertSourcesCurrent($invoice, $record, $snapshot);
                 }
+
                 return ['status' => 'EXISTING', 'room_id' => $room->id, 'contract_id' => $contract->id,
                     'invoices' => [$invoice->load('items')]];
             }
@@ -108,7 +109,9 @@ $this->check(
                 'note' => 'Tiền giường KTX theo hợp đồng — kiểm tra trước khi phát hành.']);
             DB::table('invoice_obligations')->insert(['room_id' => $room->id, 'contract_id' => $contract->id,
                 'billing_period' => $period, 'kind' => self::ENGINE, 'invoice_id' => $invoice->id]);
-            foreach ($lines as $line) $invoice->items()->create($line);
+            foreach ($lines as $line) {
+                $invoice->items()->create($line);
+            }
             $invoice->recalculateTotals();
             DB::table('monthly_invoice_compositions')->insert(['invoice_id' => $invoice->id,
                 'contract_id' => $contract->id, 'billing_period' => $period,
@@ -134,9 +137,9 @@ $this->check(
         $old = $record ? json_decode($record->snapshot, true) : [];
         $this->check(($old['engine'] ?? null) === self::ENGINE && $room->room_type === 'DORMITORY',
             'invoice_review', 'Chỉ cập nhật hóa đơn giường KTX thuộc luồng mới.');
-        $this->check($invoice->status === 'DRAFT' && !$invoice->issued_at
+        $this->check($invoice->status === 'DRAFT' && ! $invoice->issued_at
             && BigDecimal::of($invoice->paid_amount)->isZero()
-            && !$invoice->payments()->exists() && !$invoice->payosPaymentRequests()->exists(),
+            && ! $invoice->payments()->exists() && ! $invoice->payosPaymentRequests()->exists(),
             'invoice_review', 'Chỉ cập nhật bản nháp chưa phát hành và chưa có giao dịch thanh toán.');
         [$start, $end] = $this->cycle($contract, $invoice->billing_period->format('Y-m-d'));
         $this->check(! app(ContractSettlementPolicy::class)->abandonedWithin($contract->id, $start, $end),
@@ -146,7 +149,9 @@ $this->check(
             || ($contract->end_date && $contract->end_date->format('Y-m-d') < $end->subDay()->format('Y-m-d'));
         $lines = $this->lines($contract, $room, $start, $end, (bool) $partial, $confirmation);
         $invoice->items()->where('source', 'AUTO')->delete();
-        foreach ($lines as $line) $invoice->items()->create($line);
+        foreach ($lines as $line) {
+            $invoice->items()->create($line);
+        }
         $invoice->recalculateTotals();
         DB::table('monthly_invoice_compositions')->where('invoice_id', $invoice->id)->update([
             'snapshot' => json_encode(['engine' => self::ENGINE, 'lines' => $lines,
@@ -210,11 +215,14 @@ $this->check(
             $partial, $confirmation);
         $lines[0]['description'] = 'Tiền giường '.$contract->bed->bed_code.' · '
             .$start->format('d/m/Y').' - '.$end->format('d/m/Y');
+
         return $lines;
     }
 
     private function check(bool $condition, string $field, string $message): void
     {
-        if (!$condition) throw ValidationException::withMessages([$field => $message]);
+        if (! $condition) {
+            throw ValidationException::withMessages([$field => $message]);
+        }
     }
 }

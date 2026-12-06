@@ -2,11 +2,11 @@
 
 namespace App\Models;
 
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
-use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
 
 // Công tơ điện
 class UtilityMeter extends Model
@@ -75,6 +75,7 @@ class UtilityMeter extends Model
 
         return ['reading_value' => $this->initial_reading, 'reading_date' => null, 'source' => 'METER_INITIAL', 'contract_id' => null];
     }
+
     /** Display-only snapshot. V2 evidence and legacy readings remain in their own immutable sources. */
     public function currentReadingSnapshot(): array
     {
@@ -114,8 +115,8 @@ class UtilityMeter extends Model
         }
 
         return [
-             'reading_value' => (string) BigDecimal::of((string) $latest->reading_value)
-        ->toScale(2, RoundingMode::HalfUp),
+            'reading_value' => (string) BigDecimal::of((string) $latest->reading_value)
+                ->toScale(2, RoundingMode::HalfUp),
             'reading_date' => $date,
             'observed_at' => $latest->observed_at,
             'source' => 'BILLING_V2_CHECKPOINT',
@@ -124,5 +125,4 @@ class UtilityMeter extends Model
             'contract_id' => null,
         ];
     }
-
 }

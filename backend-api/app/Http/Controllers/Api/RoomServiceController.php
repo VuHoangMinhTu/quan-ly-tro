@@ -55,7 +55,7 @@ class RoomServiceController extends Controller
     private function findOwnedRoom(Request $request, int $roomId, bool $lockForUpdate = false): Room
     {
         return Room::query()
-            ->whereHas('boardingHouse', fn ($query) => $query->where('landlord_id', $request->user()->landlord->id))
+            ->whereHas('boardingHouse.landlord', fn ($query) => $query->where('user_id', $request->user()->id))
             ->when($lockForUpdate, fn ($query) => $query->lockForUpdate())
             ->findOrFail($roomId);
     }

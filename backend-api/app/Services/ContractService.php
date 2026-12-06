@@ -227,12 +227,12 @@ class ContractService
         $contract->utilityOpenings()->delete();
         foreach ($openings as $index => $opening) {
             $requestedMeterId = $opening['utility_meter_id'] ?? null;
-            $meter = !empty($requestedMeterId) ? $meters->get($requestedMeterId) : null;
+            $meter = ! empty($requestedMeterId) ? $meters->get($requestedMeterId) : null;
             // Preserve the old contract lifecycle rule: an explicit, previously
             // registered meter must be checked first, including at activation.
             // This also keeps utility_meter_id as the validation field when
             // an old draft's meter has since been deactivated.
-            if (!empty($requestedMeterId) && ! $meter) {
+            if (! empty($requestedMeterId) && ! $meter) {
                 throw ValidationException::withMessages(["utility_openings.{$index}.utility_meter_id" => 'Công tơ đã chọn không còn hoạt động hoặc không thuộc phòng.']);
             }
             $serviceId = (int) ($opening['service_id'] ?? $meter?->service_id ?? 0);
@@ -400,7 +400,7 @@ class ContractService
         $contract->status = 'ACTIVE';
         $contract->finalized_at = now();
         $contract->save();
-        app(\App\Services\ContractOpeningCheckIn::class)->sync($contract, (int) $representative['user_id']);
+        app(ContractOpeningCheckIn::class)->sync($contract, (int) $representative['user_id']);
         foreach ($ids as $tenantId) {
             $membership = $room->roomTenants()->where('contract_id', $contract->id)->where('tenant_id', $tenantId)->where('status', 'ACTIVE')->first();
             if (! $membership) {

@@ -11,7 +11,9 @@ use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Models\Landlord;
 use App\Models\User;
+use App\Services\SecurityEventLog;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -54,9 +56,18 @@ class AuthController extends Controller
     public function login(LoginRequest $request): JsonResponse
     {
         $data = $request->validated();
+        $key = 'login-failures:'.hash_hmac('sha256', mb_strtolower(trim($data['email'])).'|'.$request->ip(), config('app.key'));
+        if (RateLimiter::tooManyAttempts($key, max(1, config('security.limits.login_failures')))) {
+            SecurityEventLog::sampled('login_failure_limit');
+
+            throw new ThrottleRequestsException('', null, ['Retry-After' => max(1, RateLimiter::availableIn($key))]);
+        }
+
         $user = User::query()->with('landlord')->where('email', $data['email'])->first();
 
         if (! $user || ! Hash::check($data['password'], $user->password)) {
+            RateLimiter::hit($key, 60);
+
             return ApiResponse::error('Email hoặc mật khẩu không chính xác.', null, 401);
         }
 
@@ -64,18 +75,20 @@ class AuthController extends Controller
             return ApiResponse::error('Vui lòng xác minh email trước khi đăng nhập.', null, 403);
         }
 
-        $token = $user->createToken('api-token')->plainTextToken;
+        $token = $user->createToken('api-token', ['*'], now()->addDays(config('security.token_days')))->plainTextToken;
+        RateLimiter::clear($key);
 
         return ApiResponse::success([
             'user' => $user,
             'landlord' => $user->landlord,
             'token' => $token,
-        ], 'Đăng nhập thành công.');
+        ], 'Đăng nhập thành công.')->header('Cache-Control', 'no-store');
     }
 
     public function logout(Request $request): JsonResponse
     {
         $request->user()->currentAccessToken()?->delete();
+        SecurityEventLog::sampled('token_revoked');
 
         return ApiResponse::success(null, 'Đăng xuất thành công.');
     }
@@ -92,33 +105,19 @@ class AuthController extends Controller
 
     public function resendVerification(Request $request): JsonResponse
     {
-        $request->validate(['email' => ['required', 'email']]);
+        $request->validate(['email' => ['required', 'email', 'max:255']]);
         $user = User::query()->where('email', $request->string('email'))->first();
 
-        if (! $user) {
-            return ApiResponse::success(null, 'Nếu tài khoản tồn tại, email xác minh đã được gửi.');
+        if ($user && ! $user->hasVerifiedEmail()) {
+            $user->sendEmailVerificationNotification();
         }
 
-        if ($user->hasVerifiedEmail()) {
-            return ApiResponse::success(null, 'Email đã được xác minh.');
-        }
-
-        $user->sendEmailVerificationNotification();
-
-        return ApiResponse::success(null, 'Gửi email xác minh thành công.');
+        return ApiResponse::success(null, 'Nếu tài khoản cần xác minh, BeeHouse đã gửi email xác minh.');
     }
 
     public function forgotPassword(ForgotPasswordRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $limiterKey = 'password-reset:'.sha1(mb_strtolower($data['email']).'|'.$request->ip());
-
-        if (RateLimiter::tooManyAttempts($limiterKey, 3)) {
-            return ApiResponse::error('Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.', null, 429);
-        }
-
-        RateLimiter::hit($limiterKey, 60);
-
         // The same response for a missing user, a sent link, and broker throttling prevents email enumeration.
         Password::sendResetLink(['email' => $data['email']]);
 
@@ -138,6 +137,7 @@ class AuthController extends Controller
 
                 $user->save();
                 $user->tokens()->delete();
+                SecurityEventLog::sampled('token_revoked');
 
                 event(new PasswordReset($user));
             },
@@ -184,6 +184,7 @@ class AuthController extends Controller
         } else {
             $user->tokens()->delete();
         }
+        SecurityEventLog::sampled('token_revoked');
 
         return ApiResponse::success(null, 'Đổi mật khẩu thành công.');
     }

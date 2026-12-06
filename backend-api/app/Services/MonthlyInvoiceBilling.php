@@ -51,10 +51,15 @@ class MonthlyInvoiceBilling
         $contracts = $room->contracts()->whereIn('status', ['ACTIVE', 'TERMINATED', 'EXPIRED'])
             ->whereDate('start_date', '<', $end)->get()->filter(function ($contract) use ($start) {
                 $termination = DB::table('contract_terminations')->where('contract_id', $contract->id)->first();
-                if ($termination) return $termination->actual_ended_at > $start->format('Y-m-d H:i:s');
-                return !$contract->end_date || $contract->end_date->gte($start);
+                if ($termination) {
+                    return $termination->actual_ended_at > $start->format('Y-m-d H:i:s');
+                }
+
+                return ! $contract->end_date || $contract->end_date->gte($start);
             });
-        $rows = []; $invoices = []; $errors = [];
+        $rows = [];
+        $invoices = [];
+        $errors = [];
         foreach ($contracts as $contract) {
             $input = collect($confirmations)->firstWhere('contract_id', $contract->id) ?? [];
             try {
@@ -71,6 +76,7 @@ class MonthlyInvoiceBilling
         $status = $statuses->contains('BLOCKED') ? 'BLOCKED'
             : ($statuses->contains('CREATED') ? 'CREATED'
                 : ($statuses->contains('EXISTING') ? 'EXISTING' : 'NO_ELIGIBLE_CONTRACT'));
+
         return ['room_id' => $room->id, 'room_code' => $room->room_code,
             'status' => $status, 'invoices' => $invoices, 'bed_results' => $rows, 'errors' => $errors];
     }
@@ -84,6 +90,7 @@ class MonthlyInvoiceBilling
                 ->when($onlyContractId !== null, fn ($query) => $query->where('contract_id', $onlyContractId))->get();
             $isNew = $invoices->isNotEmpty() && $invoices->every(function ($invoice) {
                 $record = DB::table('monthly_invoice_compositions')->where('invoice_id', $invoice->id)->first();
+
                 return $record && (json_decode($record->snapshot, true)['engine'] ?? null) === 'DORM_BED_V3';
             });
             if ($invoices->count() > 1 && $onlyContractId === null && $isNew) {
@@ -91,8 +98,9 @@ class MonthlyInvoiceBilling
             }
             if ($invoices->isNotEmpty() && $invoices->contains(function ($invoice) {
                 $record = DB::table('monthly_invoice_compositions')->where('invoice_id', $invoice->id)->first();
+
                 return $record && (json_decode($record->snapshot, true)['engine'] ?? null) === 'DORM_BED_V3';
-            }) && !$isNew) {
+            }) && ! $isNew) {
                 throw ValidationException::withMessages(['invoice_review' => 'Không trộn hóa đơn KTX thế hệ mới với hóa đơn cũ khi cập nhật.']);
             }
             if ($isNew) {
@@ -102,10 +110,12 @@ class MonthlyInvoiceBilling
                         ?? json_decode($record->confirmation, true) ?? [];
                     app(DormitoryBedBilling::class)->rebuildDraft($invoice, $confirmation, $actor);
                 }
+
                 return ['room_id' => $room->id, 'status' => 'UPDATED',
                     'invoices' => $invoices->map(fn ($i) => $i->fresh()->load('items'))->all()];
             }
         }
+
         return $this->room($room, $period, $usageStartAt, $usageEndAt, $confirmations, $actor, true);
     }
 
@@ -281,6 +291,7 @@ class MonthlyInvoiceBilling
     private function isAbandoned(Contract $contract, string $period, CarbonImmutable $usageStart, CarbonImmutable $usageEnd, bool $dormitory): bool
     {
         $policy = app(ContractSettlementPolicy::class);
+
         // Bed rent follows the invoice month, which need not equal the utility window.
         return $dormitory ? $policy->abandoned($contract->id, $period) : $policy->abandonedWithin($contract->id, $usageStart, $usageEnd);
     }
@@ -378,6 +389,7 @@ class MonthlyInvoiceBilling
         $snapshot = json_decode($record->snapshot, true);
         if (($snapshot['engine'] ?? null) === 'DORM_BED_V3') {
             app(DormitoryBedBilling::class)->assertSourcesCurrent($invoice, $record, $snapshot);
+
             return;
         }
         $window = $snapshot['usage_window'] ?? ['start' => $record->billing_period.' 00:00:00', 'end' => CarbonImmutable::parse($record->billing_period)->addMonth()->format('Y-m-d H:i:s')];

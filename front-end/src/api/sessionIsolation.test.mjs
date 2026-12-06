@@ -135,6 +135,27 @@ test('a transport that ignores abort still cannot deliver a previous session res
   } finally { restore() }
 })
 
+test('forbidden and throttled requests keep the current session and surface the error without retry', async () => {
+  const restore = storage()
+  let calls = 0
+  const api = axios.create({ adapter: config => {
+    calls++
+    return Promise.reject(new axios.AxiosError('Synthetic API failure', 'ERR_BAD_REQUEST', config, null, {
+      status: config.url === '/restricted' ? 403 : 429, config,
+    }))
+  } })
+  installSessionInterceptors(api)
+
+  try {
+    const session = replaceSession('synthetic-token-a')
+    await assert.rejects(api.get('/restricted'), error => error.response.status === 403)
+    await assert.rejects(api.post('/limited', { name: 'Draft' }), error => error.response.status === 429)
+    assert.equal(calls, 2)
+    assert.equal(getSession(), session)
+    assert.equal(localStorage.getItem('access_token'), 'synthetic-token-a')
+  } finally { restore() }
+})
+
 test('failed late profile verification cannot clear a newer login', async () => {
   const restore = storage()
   const pending = deferred()
@@ -153,6 +174,7 @@ test('failed late profile verification cannot clear a newer login', async () => 
 test('Google callback shares the session boundary and exchanges its code once during effect replay', async () => {
   const restore = storage()
   const effects = [], navigation = [], errors = []
+  const verifierStorage = new Map([['beehouse.google.verifier', 'synthetic-verifier']])
   let exchanges = 0
   try {
     replaceSession('synthetic-token-a')
@@ -161,8 +183,14 @@ test('Google callback shares the session boundary and exchanges its code once du
     const Page = await component('../pages/auth/GoogleCallbackPage.jsx', 'GoogleCallbackPage', {
       completeLogin, getSession, isCurrentSession, getApiErrorMessage: error => error.message,
       useEffect: effect => effects.push(effect), useRef: () => ({ current: null }), useState: value => [value, error => errors.push(error)],
-      useSearchParams: () => [new URLSearchParams('code=synthetic')], useNavigate: () => (...args) => navigation.push(args), Link: () => null,
-      exchangeGoogleCode: async () => { exchanges++; return { data: { data: { token: 'synthetic-google-b' } } } },
+      useLocation: () => ({ hash: '#code=synthetic' }), useNavigate: () => (...args) => navigation.push(args), Link: () => null,
+      sessionStorage: { getItem: key => verifierStorage.get(key), removeItem: key => verifierStorage.delete(key) },
+      exchangeGoogleCode: async (code, verifier) => {
+        assert.equal(code, 'synthetic')
+        assert.equal(verifier, 'synthetic-verifier')
+        exchanges++
+        return { data: { data: { token: 'synthetic-google-b' } } }
+      },
     })
     Page()
     const cleanup = effects[0]()
@@ -170,6 +198,7 @@ test('Google callback shares the session boundary and exchanges its code once du
     effects[0]()
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(exchanges, 1)
+    assert.equal(verifierStorage.size, 0)
     assert.equal(getSession().token, 'synthetic-google-b')
     assert.equal(getSession().queryClient.getQueryData(['tenants']), undefined)
     assert.equal(getSession().queryClient.getQueryData(['me']).data.data.user.id, 'Google B')

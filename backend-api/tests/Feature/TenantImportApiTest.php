@@ -43,7 +43,8 @@ class TenantImportApiTest extends TestCase
         $file = $this->workbook($this->people(10));
         $preview = $this->actingAs($user, 'sanctum')->postJson('/api/tenants/import/preview', ['file' => $file])
             ->assertOk()->assertJsonPath('data.summary.valid', 10)->assertJsonPath('data.rows.0.data.phone', '0900000000')
-            ->assertJsonPath('data.rows.0.data.identity_number', '001000000000')->json('data');
+            ->assertJsonPath('data.rows.0.data.identity_number', '••••0000')->json('data');
+        $this->assertStringNotContainsString('001000000000', json_encode($preview, JSON_THROW_ON_ERROR));
         $this->assertFileDoesNotExist($file->getPathname());
         $raw = DB::table('tenant_imports')->value('payload');
         $this->assertStringNotContainsString('001000000000', $raw);
@@ -282,7 +283,7 @@ class TenantImportApiTest extends TestCase
             ->assertJsonPath('data.summary.total', 1)
             ->assertJsonPath('data.summary.valid', 1)
             ->assertJsonPath('data.rows.0.data.phone', '0900000000')
-            ->assertJsonPath('data.rows.0.data.identity_number', '001000000000')
+            ->assertJsonPath('data.rows.0.data.identity_number', '••••0000')
             ->assertJsonPath('data.rows.0.data.date_of_birth', '1995-04-23')
             ->json('data');
 
@@ -349,7 +350,7 @@ class TenantImportApiTest extends TestCase
                 ->assertJsonPath('data.summary.total', $count)
                 ->assertJsonPath('data.summary.valid', $count)
                 ->assertJsonPath('data.rows.0.data.phone', '09'.str_pad((string) $start, 8, '0', STR_PAD_LEFT))
-                ->assertJsonPath('data.rows.0.data.identity_number', '001'.str_pad((string) $start, 9, '0', STR_PAD_LEFT))
+                ->assertJsonPath('data.rows.0.data.identity_number', '••••'.str_pad((string) $start, 4, '0', STR_PAD_LEFT))
                 ->assertJsonPath('data.rows.0.data.date_of_birth', '1995-04-23')
                 ->json('data');
 

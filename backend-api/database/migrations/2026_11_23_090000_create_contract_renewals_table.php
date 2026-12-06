@@ -25,6 +25,6 @@ return new class extends Migration
     public function down(): void
     {
         // Do not silently drop historical evidence during a code rollback.
-        throw new \LogicException('Contract renewal history must be preserved.');
+        throw new LogicException('Contract renewal history must be preserved.');
     }
 };

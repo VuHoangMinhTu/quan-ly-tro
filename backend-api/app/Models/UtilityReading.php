@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+
 // Số lần ghi lại của công tơ điện
 class UtilityReading extends Model
 {
