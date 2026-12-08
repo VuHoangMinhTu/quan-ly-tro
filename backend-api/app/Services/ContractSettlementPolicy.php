@@ -27,12 +27,12 @@ class ContractSettlementPolicy
         $existing = Invoice::withTrashed()->where('contract_id', $contract->id)->whereDate('billing_period', $period)->where('status', '!=', 'CANCELLED')->pluck('id')->all();
         $id = DB::table('contract_settlements')->insertGetId([
             'contract_id' => $contract->id, 'contract_termination_id' => $termination->id, 'billing_period' => $period,
-            'status' => 'PENDING_FINAL_SETTLEMENT', 'collection_policy' => 'AGREEMENT_REQUIRED', // Checkout alone never waives rent, service fees or utility receivables.
+            'status' => 'PENDING_FINAL_SETTLEMENT', 'collection_policy' => $abandoned ? 'NO_NEW_AUTO_RECEIVABLES' : 'AGREEMENT_REQUIRED',
             'confirmation_state' => $confirmed ? 'CONFIRMED' : 'NEEDS_OWNER_CONFIRMATION',
             'deposit_status' => $abandoned ? (BigDecimal::of($heldBefore)->isPositive() ? 'PENDING_MANUAL_REVIEW' : ($confirmed ? 'NO_HELD_DEPOSIT_CONFIRMED' : 'NEEDS_OWNER_CONFIRMATION')) : 'NOT_AUTOMATICALLY_SETTLED',
             'invoice_review_status' => $abandoned && $existing !== [] ? 'NEEDS_INVOICE_REVIEW' : 'NONE',
             'policy_snapshot' => json_encode(['version' => 1, 'reason' => $data['reason'], 'held_before_checkout' => $heldBefore, 'existing_invoice_ids' => $existing,
-                'waived_auto_components' => [], // Any later waiver requires a separate, supported decision.
+                'waived_auto_components' => $abandoned ? ['RENT', 'SERVICE', 'UTILITY'] : [],
                 'service_ids' => $contract->agreedServices()->pluck('service_id')->all(), 'supplier_cost' => null, 'no_automatic_debt_or_deposit_offset' => true], JSON_THROW_ON_ERROR),
             'confirmed_by' => $confirmed ? $actor : null, 'confirmed_at' => $confirmed ? now() : null,
             'confirmation_reason' => $abandoned && ! BigDecimal::of($heldBefore)->isPositive() && $confirmed ? 'Owner explicitly confirmed no held deposit at checkout.' : null,
@@ -45,7 +45,7 @@ class ContractSettlementPolicy
                 'contract_settlement_id' => $id, 'utility_meter_id' => $out->utility_meter_id, 'check_in_checkpoint_id' => $in->id, 'check_out_checkpoint_id' => $out->id,
                 'period_opening_checkpoint_id' => null, 'quantity_since_check_in' => (string) BigDecimal::of($out->reading_value)->minus($in->reading_value),
                 'checkout_period_quantity' => null,
-                'final_period_quantity' => null, 'tariff_amount' => null, 'responsible_party' => 'TENANT', 'status' => 'PENDING_FINAL_SETTLEMENT',
+                'final_period_quantity' => null, 'tariff_amount' => null, 'responsible_party' => $abandoned ? 'LANDLORD' : 'TENANT', 'status' => 'PENDING_FINAL_SETTLEMENT',
                 'created_at' => now(), 'updated_at' => now(),
             ]);
         }
@@ -76,7 +76,7 @@ class ContractSettlementPolicy
         }
         $case = DB::table('contract_settlements')->where('contract_id', $contractId)->first();
         if ($case && $case->collection_policy !== 'NO_NEW_AUTO_RECEIVABLES') {
-            return false; // New checkout: never infer waiver from reason alone.
+            throw ValidationException::withMessages(['settlement_review' => 'Kỳ bỏ ngang lịch sử cần chủ trọ đối soát trước khi tạo khoản phải thu mới.']);
         }
         if (! $case || $case->confirmation_state !== 'CONFIRMED') {
             throw ValidationException::withMessages(['settlement_confirmation' => 'Bỏ ngang chưa đủ xác nhận về cọc/bằng chứng. Cần chủ trọ xác nhận, không tự suy diễn.']);
@@ -94,7 +94,7 @@ class ContractSettlementPolicy
         }
         $case = DB::table('contract_settlements')->where('contract_id', $contractId)->first();
         if ($case && $case->collection_policy !== 'NO_NEW_AUTO_RECEIVABLES') {
-            return false; // New checkout: preserve chargeable usage for later reconciliation.
+            throw ValidationException::withMessages(['settlement_review' => 'Kỳ bỏ ngang lịch sử cần chủ trọ đối soát trước khi tạo khoản phải thu mới.']);
         }
         if (! $case || $case->confirmation_state !== 'CONFIRMED') {
             throw ValidationException::withMessages(['settlement_confirmation' => 'Bỏ ngang chưa đủ xác nhận về cọc/bằng chứng. Cần chủ trọ xác nhận, không tự suy diễn.']);
@@ -117,8 +117,10 @@ class ContractSettlementPolicy
 
     public function assertRoomReviewComplete(Room $room, string $period): void
     {
-        $cases = DB::table('contract_settlements')->whereIn('contract_id', $room->contracts()->select('id'))->where('billing_period', $period)->where(function ($q) { $q->where('collection_policy', 'NO_NEW_AUTO_RECEIVABLES')
-                    ->orWhere('invoice_review_status', 'NEEDS_INVOICE_REVIEW'); })->get();
+        $cases = DB::table('contract_settlements')->whereIn('contract_id', $room->contracts()->select('id'))->where('billing_period', $period)->where(function ($q) {
+            $q->where('collection_policy', 'NO_NEW_AUTO_RECEIVABLES')
+                ->orWhere('invoice_review_status', 'NEEDS_INVOICE_REVIEW');
+        })->get();
         foreach ($cases as $case) {
             if ($case->collection_policy === 'NO_NEW_AUTO_RECEIVABLES') {
                 $this->abandoned($case->contract_id, $period);

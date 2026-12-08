@@ -14,6 +14,7 @@ use App\Services\BillingV2Access;
 use App\Services\BillingV2Evidence;
 use App\Services\BoardingHouseAccessService;
 use App\Services\ContractSettlementPolicy;
+use App\Services\DepositSettlement;
 use App\Services\MonthlyDraftRecalculation;
 use App\Services\MonthlyInvoiceBilling;
 use App\Services\UtilityPeriodBilling;
@@ -96,7 +97,7 @@ class BillingV2Controller extends Controller
             ->whereIn('room_id', $roomIds)->where('is_active', true)->orderBy('id')->get();
         $meterIds = $meters->pluck('id');
         $latestCheckpoints = DB::table('utility_checkpoints')->whereIn('utility_meter_id', $meterIds)
-            ->whereIn('kind', ['PERIOD_BOUNDARY', 'CHECK_IN', 'CHECK_OUT']) /* BEHOUSE_LEDGER_HANDOVER_POINTS_20261124 */->orderByDesc('revision')->get()
+            ->whereIn('kind', ['PERIOD_BOUNDARY', 'CHECK_IN', 'CHECK_OUT']) /* BEHOUSE_LEDGER_HANDOVER_POINTS_20261124 */ ->orderByDesc('revision')->get()
             ->unique(fn ($point) => $point->utility_meter_id.':'.$point->scope_key)->values();
         $periods = DB::table('utility_billing_periods')->whereIn('utility_meter_id', $meterIds)
             ->where('billing_period', '>=', $from)->where('billing_period', '<', $until)->get();
@@ -273,9 +274,30 @@ class BillingV2Controller extends Controller
     public function deposit(Request $request, int $id, BillingV2Evidence $evidence): JsonResponse
     {
         $contract = $this->contract($request, $id);
-        $data = $request->validate(['event' => ['required', 'in:RECEIVED,REFUNDED,FORFEITED'], 'amount' => ['required', 'integer', 'min:1', 'max:999999999999999'], 'request_key' => ['required', 'string', 'max:80', 'not_regex:/^CHECK_OUT:/'], 'occurred_at' => ['required', 'date_format:Y-m-d H:i:s'], 'decision_reason' => ['required_if:event,FORFEITED', 'nullable', 'string', 'min:10', 'max:1000'], 'decision_confirmed' => ['required_if:event,FORFEITED', 'accepted']]);
+        if ($contract->status !== 'ACTIVE') {
+            throw ValidationException::withMessages(['event' => 'Hợp đồng đã kết thúc; dùng API quyết toán cọc để xác nhận hoàn hoặc giữ.']);
+        }
+        if ($request->input('event') === 'REFUNDED' && ! $request->boolean('refund_paid_confirmed')) {
+            throw ValidationException::withMessages(['refund_paid_confirmed' => 'Chỉ ghi hoàn cọc sau khi xác nhận đã thực sự hoàn tiền.']);
+        }
+        $data = $request->validate(['event' => ['required', 'in:RECEIVED,REFUNDED,FORFEITED'], 'amount' => ['required', 'integer', 'min:1', 'max:999999999999999'], 'request_key' => ['required', 'string', 'max:80', 'not_regex:/^(CHECK_OUT:|SETTLE:)/'], 'occurred_at' => ['required', 'date_format:Y-m-d H:i:s'], 'decision_reason' => ['required_if:event,FORFEITED', 'nullable', 'string', 'min:10', 'max:1000'], 'decision_confirmed' => ['sometimes', 'accepted'], 'refund_paid_confirmed' => ['sometimes', 'boolean']]);
 
         return ApiResponse::success(['id' => $evidence->deposit($contract, $data, $request->user()->id), 'held_amount' => $evidence->heldDeposit($contract)], 'Ghi nhận sổ cọc thành công.');
+    }
+
+    public function settleDeposit(Request $request, int $id, DepositSettlement $settlement): JsonResponse
+    {
+        $contract = $this->contract($request, $id);
+        $data = $request->validate([
+            'request_key' => ['required', 'uuid'],
+            'refund_amount' => ['required', 'integer', 'min:0', 'max:999999999999999'],
+            'retained_amount' => ['required', 'integer', 'min:0', 'max:999999999999999'],
+            'decision_reason' => ['nullable', 'string', 'max:1000'],
+            'decision_confirmed' => ['required', 'accepted'],
+            'refund_paid_confirmed' => ['sometimes', 'boolean'],
+        ]);
+
+        return ApiResponse::success($settlement->settle($contract, $data, $request->user()->id));
     }
 
     public function generate(Request $request, int $id, UtilityPeriodBilling $billing): JsonResponse

@@ -29,7 +29,7 @@ export default function ContractDetailPage() {
   const [error, setError] = useState('')
   const [action, setAction] = useState(null)
   const [date, setDate] = useState(getTodayForDisplay)
-  const [tab, setTab] = useState('overview')
+  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get('tab') === 'deposit' ? 'deposit' : 'overview')
   const query = useQuery({ queryKey: contractKeys.detail(id), queryFn: () => getContract(id) })
   const handover = useQuery({ queryKey: contractKeys.handoverCheckIn(id), queryFn: () => getHandoverCheckIn(id), enabled: query.data?.data?.data?.status === 'DRAFT' })
   const mutate = useMutation({ mutationFn: async request => {

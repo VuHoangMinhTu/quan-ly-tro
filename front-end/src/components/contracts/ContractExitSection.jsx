@@ -2,20 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Droplets, X, Zap } from 'lucide-react'
-import { confirmBillingCheckout, confirmBillingSettlement, getBillingV2, getBillingV2Status, recordBillingDeposit } from '../../api/billingV2Api'
+import { confirmBillingCheckout, confirmBillingSettlement, getBillingV2, getBillingV2Status, recordBillingDeposit, settleBillingDeposit } from '../../api/billingV2Api'
 import { getInvoicesByRoom } from '../../api/invoiceApi'
 import { getApiErrorMessage } from '../../api/getApiErrorMessage'
 import { formatCurrency, formatUtilityValue } from '../../utils/formatters'
 import { formatDateForApi, isValidDisplayDate } from '../../utils/date'
 import DateInput from '../ui/DateInput'
 import { checkoutMeasurement, contractDebt, formatExitTime } from './contractExitDisplay.mjs'
+import { depositSettlementPlan } from './depositSettlement.mjs'
 
 const localNow = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).replace(' ', 'T').slice(0, 16)
 const apiTime = value => value.replace('T', ' ') + (value.length === 16 ? ':00' : '')
 const field = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 tabular-nums'
 const primary = 'min-h-11 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white disabled:opacity-50'
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-4 text-sm disabled:opacity-50'
-const eventLabel = { RECEIVED: 'Nhận cọc', REFUNDED: 'Hoàn cọc', FORFEITED: 'Mất cọc đã xác nhận thủ công' }
+const eventLabel = { RECEIVED: 'Nhận cọc', REFUNDED: 'Hoàn cọc', FORFEITED: 'Giữ cọc do bỏ ngang', RETAINED: 'Giữ cọc theo thỏa thuận' }
 const reasons = { MUTUAL_EARLY_END: 'Kết thúc theo thỏa thuận', NORMAL_EXPIRY: 'Hết hạn bình thường', TENANT_ABANDONMENT: 'Người thuê bỏ ngang' }
 const sameId = (a, b) => String(a) === String(b)
 const money = value => value != null && Number.isFinite(Number(value)) ? formatCurrency(value) : 'Chưa có dữ liệu'
@@ -75,7 +76,7 @@ async function roomInvoices(roomId) {
   return items
 }
 
-function Checkout({ contract, meters, checkpoints, held, refresh, close }) {
+function Checkout({ contract, meters, checkpoints, held, depositRows, refresh, close }) {
   const [step, setStep] = useState(0)
   const [endedAt, setEndedAt] = useState(localNow)
   const [reason, setReason] = useState('MUTUAL_EARLY_END')
@@ -154,8 +155,8 @@ function Checkout({ contract, meters, checkpoints, held, refresh, close }) {
           </>}
         </section>
         <p className="text-sm text-slate-700">Kiểm kê: {inspection.keys_status === 'RETURNED' ? 'Đã nhận chìa khóa' : inspection.keys_status === 'MISSING' ? 'Thiếu chìa khóa' : 'Chưa xác nhận chìa khóa'} · {inspection.condition === 'OK' ? 'Tình trạng bình thường' : 'Cần kiểm tra/đối soát'}</p>
-        <p className="flex justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 p-3"><span>Cọc thực tế còn giữ</span><strong className="tabular-nums">{formatCurrency(held)}</strong></p>
-        <div className="rounded-lg bg-amber-50 p-3 text-amber-900"><p className="font-semibold">Chưa quyết toán cuối kỳ</p><p className="mt-1">Tiền điện/nước cuối kỳ chưa được xác định tại bước này. Trả phòng không tự miễn tiền phòng, dịch vụ hoặc điện nước, không tự thu tiền và không khấu trừ cọc. Hãy đối soát hóa đơn sau khi bàn giao.</p></div>
+        <dl className="grid gap-2 rounded-lg border border-teal-200 bg-teal-50 p-3 sm:grid-cols-2"><div>Cọc theo hợp đồng: {formatCurrency(contract.deposit_amount ?? contract.deposit ?? 0)}</div><div>Đã nhận thực tế: {formatCurrency(depositRows.filter(row => row.event === 'RECEIVED').reduce((sum, row) => sum + Number(row.amount), 0))}</div><div>Đã hoàn: {formatCurrency(depositRows.filter(row => row.event === 'REFUNDED').reduce((sum, row) => sum + Number(row.amount), 0))}</div><div>Đã giữ lại: {formatCurrency(depositRows.filter(row => ['FORFEITED', 'RETAINED'].includes(row.event)).reduce((sum, row) => sum + Number(row.amount), 0))}</div><div className="font-semibold">Số dư chưa xử lý: {formatCurrency(held)}</div></dl>
+        <div className="rounded-lg bg-amber-50 p-3 text-amber-900"><p className="font-semibold">Chưa quyết toán biểu giá điện nước</p><p className="mt-1">{reason === 'TENANT_ABANDONMENT' ? 'Không phát sinh khoản phải thu mới trong kỳ quyết toán; chủ trọ chịu điện nước tương ứng. Công nợ cũ được đối soát riêng.' : 'Tiền thuê, dịch vụ và điện nước được quyết toán theo nghiệp vụ hiện hành sau khi chốt biểu giá. Cọc không tự động khấu trừ hóa đơn.'}</p></div>
         {reason === 'TENANT_ABANDONMENT' && (held > 0 ? <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Không tự mất cọc. Khoản cọc vẫn được giữ trên Sổ cọc đến khi chủ trọ ghi quyết định xử lý có căn cứ.</p> : <label className="flex gap-2"><input type="checkbox" disabled={mutation.isPending || uncertain} checked={confirmNoHeld} onChange={event => setConfirmNoHeld(event.target.checked)} />Tôi đã đối soát và xác nhận không có tiền cọc thực tế còn giữ.</label>)}
       </div>}
       {mutation.isError && <p role="alert" className={`rounded-lg p-3 text-sm ${uncertain ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-700'}`}>{mutation.error.billingV2Message || getApiErrorMessage(mutation.error)}</p>}
@@ -169,19 +170,50 @@ function Checkout({ contract, meters, checkpoints, held, refresh, close }) {
 
 function DepositLedger({ contract, rows, held, refresh }) {
   const [draft, setDraft] = useState(null)
+  const [settlement, setSettlement] = useState(null)
   const [success, setSuccess] = useState('')
+  const settle = useMutation({ mutationFn: values => {
+    const plan = depositSettlementPlan(held, values.refund, values.deferRemainder, contract.termination_reason === 'TENANT_ABANDONMENT')
+    if (!plan.valid || plan.refundAmount + plan.retainedAmount === 0) throw new Error('Số tiền xử lý cọc không hợp lệ.')
+    return settleBillingDeposit(contract.id, {
+      request_key: values.key, refund_amount: plan.refundAmount, retained_amount: plan.retainedAmount,
+      decision_reason: values.reason.trim(), decision_confirmed: values.confirmed, refund_paid_confirmed: values.paid,
+    }, { quiet: true })
+  }, onSuccess: async () => { setSettlement(null); await refresh() } })
   const mutation = useMutation({
-    mutationFn: values => recordBillingDeposit(contract.id, { event: values.event, amount: Number(values.amount), occurred_at: apiTime(values.occurredAt), request_key: values.key, ...(values.event === 'FORFEITED' ? { decision_reason: values.decisionReason.trim(), decision_confirmed: values.confirmed } : {}) }, { quiet: true }),
+    mutationFn: values => recordBillingDeposit(contract.id, { event: values.event, amount: Number(values.amount), occurred_at: apiTime(values.occurredAt), request_key: values.key, ...(values.event === 'REFUNDED' ? { refund_paid_confirmed: values.paid } : {}) }, { quiet: true }),
     onSuccess: async () => { setSuccess('Đã xác nhận giao dịch cọc thành công.'); setDraft(null); await refresh() },
   })
   const uncertain = mutation.isError && !!mutation.error.billingV2Message
-  const open = event => { mutation.reset(); setSuccess(''); setDraft({ event, amount: '', occurredAt: localNow(), decisionReason: '', confirmed: false, key: crypto.randomUUID() }) }
+  const uncertainSettlement = settle.isError && !!settle.error?.billingV2Message
+  const open = event => { mutation.reset(); setSuccess(''); setDraft({ event, amount: '', occurredAt: localNow(), paid: false, key: crypto.randomUUID() }) }
+  const openSettlement = refund => { settle.reset(); setSettlement({ refund, reason: '', confirmed: false, paid: false, deferRemainder: false, key: crypto.randomUUID() }) }
+  const totals = rows.reduce((result, row) => ({ ...result, [row.event]: (result[row.event] || 0) + Number(row.amount) }), {})
+  const plan = settlement && depositSettlementPlan(held, settlement.refund, settlement.deferRemainder, contract.termination_reason === 'TENANT_ABANDONMENT')
+  const depositStatus = held > 0 ? 'Còn số dư cọc chưa xử lý' : (totals.RECEIVED || 0) === 0 ? 'Chưa ghi nhận cọc thực nhận' : (totals.REFUNDED || 0) === (totals.RECEIVED || 0) ? 'Đã hoàn toàn bộ cọc thực nhận' : 'Đã xử lý hết số dư cọc'
   return <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
     <p className="text-xs text-slate-600">Sổ cọc chỉ phản ánh khoản tiền đã nhận/đã hoàn/quyết định xử lý được chủ trọ ghi nhận; không tự bù trừ hóa đơn.</p>
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-semibold">Sổ cọc</h3><p className="text-sm text-slate-500">Tiền thực tế còn giữ</p><p className="mt-1 text-2xl font-semibold tabular-nums text-teal-800">{formatCurrency(held)}</p></div>
-      <div className="flex flex-wrap gap-2">{contract.status === 'ACTIVE' && <button type="button" className={primary} onClick={() => open('RECEIVED')}>Ghi nhận cọc</button>}<button type="button" className={secondary} disabled={held <= 0} onClick={() => open('REFUNDED')}>Ghi hoàn cọc</button>
-        {contract.termination_reason === 'TENANT_ABANDONMENT' && held > 0 && <button type="button" className={secondary} onClick={() => open('FORFEITED')}>Ghi quyết định mất cọc</button>}</div>
+      <div className="flex flex-wrap gap-2">{contract.status === 'ACTIVE' && <button type="button" className={primary} onClick={() => open('RECEIVED')}>Ghi nhận cọc</button>}{contract.status === 'ACTIVE' && held > 0 && <button type="button" className={secondary} onClick={() => open('REFUNDED')}>Ghi hoàn cọc đã trả</button>}</div>
     </header>
+    <dl className="grid gap-2 rounded-lg bg-teal-50 p-3 text-sm sm:grid-cols-2"><div>Cọc theo hợp đồng: {formatCurrency(contract.deposit_amount ?? contract.deposit ?? 0)}</div><div>Tổng thực nhận: {formatCurrency(totals.RECEIVED || 0)}</div><div>Đã hoàn: {formatCurrency(totals.REFUNDED || 0)}</div><div>Giữ do bỏ ngang: {formatCurrency(totals.FORFEITED || 0)}</div><div>Giữ theo thỏa thuận: {formatCurrency(totals.RETAINED || 0)}</div><div className="font-semibold">Số dư chưa xử lý: {formatCurrency(held)}</div></dl>
+    <p role="status" className="text-sm font-medium text-teal-800">{depositStatus}</p>
+    {contract.status !== 'ACTIVE' && held > 0 && <button type="button" className={primary} onClick={() => openSettlement(contract.termination_reason === 'TENANT_ABANDONMENT' ? 0 : held)}>{contract.termination_reason === 'TENANT_ABANDONMENT' ? 'Xác nhận giữ lại tiền cọc' : 'Quyết toán cọc'}</button>}
+    {settlement && <ExitDialog title="Quyết toán tiền cọc" subtitle={contract.contract_code} close={() => setSettlement(null)} busy={settle.isPending || uncertainSettlement}>
+      <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (!settle.isPending) settle.mutate(settlement) }}>
+        <p>Số dư thực tế chưa xử lý: <strong>{formatCurrency(held)}</strong></p>
+        {contract.termination_reason !== 'TENANT_ABANDONMENT' && <div className="flex flex-wrap gap-2"><button type="button" className={secondary} onClick={() => setSettlement({ ...settlement, refund: held, deferRemainder: false })}>Hoàn toàn bộ</button><button type="button" className={secondary} onClick={() => setSettlement({ ...settlement, refund: 0, deferRemainder: false })}>Giữ toàn bộ</button></div>}
+        <label className="block text-sm">Số tiền hoàn<input className={field} type="number" min="0" max={held} step="1" required disabled={contract.termination_reason === 'TENANT_ABANDONMENT'} value={settlement.refund} onChange={event => setSettlement({ ...settlement, refund: event.target.value, deferRemainder: false })} /></label>
+        {contract.termination_reason !== 'TENANT_ABANDONMENT' && Number(settlement.refund) > 0 && Number(settlement.refund) < held && <label className="flex gap-2 text-sm"><input type="checkbox" checked={settlement.deferRemainder} onChange={event => setSettlement({ ...settlement, deferRemainder: event.target.checked })} />Để số dư còn lại chờ xử lý sau.</label>}
+        <p>Số tiền giữ lại: <strong>{formatCurrency(plan.retainedAmount)}</strong></p>
+        {settlement.deferRemainder && <p>Số dư chờ xử lý sau: {formatCurrency(held - Number(settlement.refund))}</p>}
+        {!settlement.deferRemainder && held - Number(settlement.refund) > 0 && <label className="block text-sm">Căn cứ giữ cọc<textarea className={field} minLength={10} maxLength={1000} required value={settlement.reason} onChange={event => setSettlement({ ...settlement, reason: event.target.value })} /></label>}
+        <label className="flex gap-2 text-sm"><input type="checkbox" required checked={settlement.confirmed} onChange={event => setSettlement({ ...settlement, confirmed: event.target.checked })} />Tôi xác nhận quyết định xử lý cọc.</label>
+        {Number(settlement.refund) > 0 && <label className="flex gap-2 text-sm"><input type="checkbox" required checked={settlement.paid} onChange={event => setSettlement({ ...settlement, paid: event.target.checked })} />Tôi đã thực sự hoàn tiền cho khách.</label>}
+        {settle.isError && <p role="alert" className="text-red-700">{getApiErrorMessage(settle.error)}</p>}
+        <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={settle.isPending || uncertainSettlement} onClick={() => setSettlement(null)}>Xử lý sau</button><button className={primary} disabled={settle.isPending || !plan.valid || plan.refundAmount + plan.retainedAmount === 0}>{uncertainSettlement ? 'Thử lại cùng yêu cầu' : 'Xác nhận quyết toán'}</button></div>
+      </form>
+    </ExitDialog>}
     {success && <p role="status" className="rounded-lg bg-teal-50 p-3 text-sm text-teal-800">{success}</p>}
     {draft && <ExitDialog title={eventLabel[draft.event]} subtitle={contract.contract_code} close={() => setDraft(null)} busy={mutation.isPending || uncertain}>
       <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (!mutation.isPending && /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(draft.occurredAt)) mutation.mutate(draft) }}>
@@ -189,12 +221,7 @@ function DepositLedger({ contract, rows, held, refresh }) {
         <fieldset disabled={mutation.isPending || uncertain} className="space-y-4">
           <label className="block text-sm font-medium">Số tiền (đ)<input aria-label="Số tiền (đ)" type="number" inputMode="numeric" min="1" step="1" max={draft.event !== 'RECEIVED' ? held : undefined} required className={`${field} text-lg`} value={draft.amount} aria-invalid={draft.event !== 'RECEIVED' && Number(draft.amount) > held} onChange={event => setDraft({ ...draft, amount: event.target.value })} />{draft.event !== 'RECEIVED' && Number(draft.amount) > held && <p role="alert" className="mt-1 text-sm text-red-700">Số tiền hoàn vượt số dư cọc còn giữ.</p>}</label>
           <TransactionTime label="Thời điểm giao dịch" value={draft.occurredAt} onChange={occurredAt => setDraft({ ...draft, occurredAt })} />
-          {draft.event === 'FORFEITED' && <>
-            <label className="block text-sm font-medium">Căn cứ xử lý cọc (bắt buộc)
-              <textarea className={field} minLength={10} required maxLength={1000} value={draft.decisionReason} onChange={e => setDraft({ ...draft, decisionReason:e.target.value })} placeholder="Nêu điều khoản/thỏa thuận và bằng chứng đã đối chiếu" />
-            </label>
-            <label className="flex gap-2 text-sm"><input type="checkbox" required checked={draft.confirmed} onChange={e => setDraft({...draft,confirmed:e.target.checked})} />Tôi đã đối chiếu thỏa thuận, xác nhận quyết định này và chịu trách nhiệm về số tiền ghi nhận.</label>
-          </>}
+          {draft.event === 'REFUNDED' && <label className="flex gap-2 text-sm"><input type="checkbox" required checked={draft.paid} onChange={e => setDraft({ ...draft, paid: e.target.checked })} />Tôi xác nhận đã thực sự hoàn số tiền này cho khách.</label>}
 
         </fieldset>
         {mutation.isError && <p role="alert" className={`rounded-lg p-3 text-sm ${uncertain ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-700'}`}>{mutation.error.billingV2Message || getApiErrorMessage(mutation.error)}</p>}
@@ -210,13 +237,14 @@ function DepositLedger({ contract, rows, held, refresh }) {
 
 export default function ContractExitSection({ contract, view = 'overview' }) {
   const [checkout, setCheckout] = useState(false)
+  const [checkoutDone, setCheckoutDone] = useState(false)
   const [period] = useState(() => localNow().slice(0, 7) + '-01')
   const client = useQueryClient()
   const status = useQuery({ queryKey: ['billing-v2-status'], queryFn: getBillingV2Status })
   const enabled = status.data?.data?.data?.enabled === true
   const room = useQuery({ queryKey: ['billing-v2', String(contract.room_id), period], queryFn: () => getBillingV2(contract.room_id, period), enabled })
   const refresh = () => client.invalidateQueries({ queryKey: ['billing-v2', String(contract.room_id)] })
-  const refreshCheckout = async () => { await refresh(); window.location.reload() }
+  const refreshCheckout = async () => { await refresh(); setCheckoutDone(true) }
   const confirm = useMutation({ mutationFn: () => confirmBillingSettlement(contract.id), onSuccess: refresh })
   if (status.isError || room.isError) return <p role="alert" className="text-red-700">{getApiErrorMessage(status.error || room.error)}</p>
   if (status.isPending || (enabled && room.isPending)) return <p role="status">Đang tải thông tin trả phòng và sổ cọc…</p>
@@ -234,6 +262,7 @@ export default function ContractExitSection({ contract, view = 'overview' }) {
       {settlements.some(row => row.confirmation_state === 'NEEDS_OWNER_CONFIRMATION') && <button type="button" className={secondary} disabled={confirm.isPending} onClick={() => confirm.mutate()}>Xác nhận đã đối soát và không còn giữ cọc</button>}
       {confirm.isError && <p role="alert" className="text-sm text-red-700">{getApiErrorMessage(confirm.error)}</p>}
     </section>}
-    {checkout && <Checkout contract={contract} meters={data.meters} checkpoints={data.checkpoints} held={held} refresh={refreshCheckout} close={() => setCheckout(false)} />}
+    {checkoutDone && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-teal-50 p-3 text-sm"><span>Đã xác nhận trả phòng. Quyết định cọc vẫn chờ chủ trọ xử lý.</span><Link className="font-semibold text-teal-800 underline" to={`/contracts/${contract.id}?tab=deposit`}>Xử lý tiền cọc ngay</Link><button type="button" className={secondary} onClick={() => setCheckoutDone(false)}>Xử lý sau</button></div>}
+    {checkout && <Checkout contract={contract} meters={data.meters} checkpoints={data.checkpoints} held={held} depositRows={rows} refresh={refreshCheckout} close={() => setCheckout(false)} />}
   </div>
 }

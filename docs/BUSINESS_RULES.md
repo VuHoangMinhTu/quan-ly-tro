@@ -115,3 +115,15 @@ Nguồn đối chiếu ban đầu: nhánh `feature/contract-checkout-deposit-led
 | Ngày | Nội dung | Trạng thái |
 |---|---|---|
 | 2026-11-24 | Khởi tạo bộ quy tắc và hướng dẫn AI; ghi rõ DRAFT khác CHECK_IN V2, chu kỳ và thao tác sổ điện nước; ghi các nguyên tắc đã thảo luận về hóa đơn/KTX/gia hạn. | Bản nền, chưa audit toàn repo và chưa chạy test. |
+
+## BR-CHECKOUT-002 — Quyết toán bỏ ngang và cọc thực nhận (duyệt 2026-12-08)
+
+**Trạng thái:** Đã chốt; triển khai tại checkout và API quyết toán cọc trong worktree `fix/tenant-abandonment-no-receivables` trên nền main; Billing V2 và full SQLite regression đã đạt; MySQL concurrency và frontend build chưa kiểm chứng; chưa deploy.
+
+- TENANT_ABANDONMENT: không phát sinh thêm khoản phải thu tiền phòng, dịch vụ, điện, nước trong kỳ quyết toán; chủ trọ chịu điện nước. Không tự động hoàn, giữ cọc, tạo payment hoặc cấn trừ công nợ. Chủ trọ xác nhận căn cứ trước khi ghi FORFEITED toàn bộ số dư thực nhận chưa xử lý.
+- NORMAL_EXPIRY và MUTUAL_EARLY_END: quyết toán tiền thuê, dịch vụ, điện nước theo luồng hiện hành. Chủ trọ được hoàn toàn bộ, giữ toàn bộ hoặc chia khoản cọc thực nhận; phần giữ ghi RETAINED với căn cứ và xác nhận, phần hoàn REFUNDED chỉ sau khi đã thực sự trả tiền.
+- Số dư chưa xử lý = RECEIVED − REFUNDED − FORFEITED − RETAINED, không âm. Cọc theo hợp đồng không tự tạo RECEIVED. Không dùng ledger cọc để tạo invoice/payment; bảo toàn các chứng từ và công nợ cũ.
+- API quyết toán dùng khóa yêu cầu, khóa phòng và hợp đồng, ghi các dòng cùng transaction; replay cùng khóa trả lại giao dịch cũ. Sổ cọc nằm trong chi tiết hợp đồng kể cả sau khi phòng đổi người thuê.
+- **Cần xác minh/kiểm thử tiếp:** đã cập nhật các kỳ vọng Billing V2 cũ theo quyết định mới; settlement bỏ ngang lịch sử với policy cũ được chặn tạo khoản thu mới và yêu cầu rà soát, không sửa chứng từ; đã chuẩn bị thêm test concurrency MySQL cho API cọc nhưng chưa chạy trên MySQL cô lập; cần build/lint/frontend tests và kiểm thử UI thực tế. Không chạy migration production. Event là cột string(15), không có CHECK constraint trong migration hiện tại nên không cần migration để thêm RETAINED.
+
+**Nguồn:** yêu cầu APPROVED SPEC – CHECKOUT & DEPOSIT SETTLEMENT V2 của chủ dự án; `BillingV2Evidence`, `ContractSettlementPolicy`, `DepositSettlement`, `BillingV2Controller`, `ContractExitSection` tại working tree hiện tại. Test evidence: `BillingV2ApiTest` đạt 74/74 (867 assertions); full SQLite PHPUnit đạt 843/848, 5 skipped (6414 assertions), memory_limit=512M; Pint và git diff --check đạt. MySQL và frontend chưa chạy được trong sandbox; số liệu test này thuộc workspace nguồn và không thay thế regression trên worktree mới.

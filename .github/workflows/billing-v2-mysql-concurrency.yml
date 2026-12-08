@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   mysql-concurrency:
-    name: Three isolated MySQL concurrency tests
+    name: Billing and deposit MySQL concurrency tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

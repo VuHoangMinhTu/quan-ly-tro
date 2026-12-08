@@ -15,6 +15,110 @@ use Tests\TestCase;
 
 class BillingV2MysqlConcurrencyTest extends TestCase
 {
+    #[TestWith(['two-refunds'])]
+    #[TestWith(['refund-and-retain'])]
+    #[TestWith(['same-key'])]
+    #[TestWith(['changed-payload'])]
+    #[TestWith(['partial-excess'])]
+    public function test_deposit_settlement_api_serializes_independent_mysql_requests(string $mode): void
+    {
+        if (config('database.default') !== 'mysql') {
+            $this->markTestSkipped('Requires isolated MySQL; SQLite cannot prove row-lock concurrency.');
+        }
+        $this->assertSame('127.0.0.1', config('database.connections.mysql.host'));
+        $this->assertContains((string) config('database.connections.mysql.port'), ['13368', '13369']);
+        $this->assertSame('beehouse_billing_v2_test', DB::selectOne('SELECT DATABASE() AS name')->name);
+        $this->assertSame('billing_test', config('database.connections.mysql.username'));
+        Artisan::call('migrate:fresh', ['--force' => true, '--no-interaction' => true]);
+
+        $contract = Contract::factory()->create(['status' => 'ACTIVE', 'start_date' => '2026-10-01', 'end_date' => '2026-12-31']);
+        $room = $contract->room;
+        $actor = $room->boardingHouse->landlord->user;
+        $this->assertSame('PRIVATE_ROOM', $room->room_type);
+        app(BillingV2Evidence::class)->deposit($contract, ['event' => 'RECEIVED', 'amount' => 1000,
+            'request_key' => 'mysql-settlement-receipt', 'occurred_at' => '2026-10-01 00:00:00'], $actor->id);
+        app(BillingV2Evidence::class)->checkout($contract, [
+            'actual_ended_at' => '2026-10-20 10:00:00', 'reason' => 'MUTUAL_EARLY_END', 'readings' => [],
+            'inspection' => ['keys_status' => 'RETURNED', 'condition' => 'OK', 'notes' => 'Room returned'],
+        ], $actor->id);
+        $token = $actor->createToken('isolated-mysql-settlement')->plainTextToken;
+        $key = 'b12282a2-771d-468b-b293-cdf5e99b7ac0';
+        $otherKey = '7b80f5a2-b7b9-4d4b-b5bd-f83e8fe8727e';
+        $refund = static fn (string $requestKey, int $amount): array => ['request_key' => $requestKey,
+            'refund_amount' => $amount, 'retained_amount' => 0, 'decision_confirmed' => true, 'refund_paid_confirmed' => true];
+        $retain = static fn (string $requestKey, int $amount): array => ['request_key' => $requestKey,
+            'refund_amount' => 0, 'retained_amount' => $amount, 'decision_reason' => 'Written agreement to retain the deposit.', 'decision_confirmed' => true];
+        [$first, $second] = match ($mode) {
+            'two-refunds' => [$refund($key, 1000), $refund($otherKey, 1000)],
+            'refund-and-retain' => [$refund($key, 1000), $retain($otherKey, 1000)],
+            'same-key' => [$refund($key, 1000), $refund($key, 1000)],
+            'changed-payload' => [$refund($key, 1000), $refund($key, 999)],
+            'partial-excess' => [$refund($key, 700), $refund($otherKey, 700)],
+        };
+        $directory = dirname(base_path()).'/tmp/billing-v2-mysql/concurrency-'.bin2hex(random_bytes(6));
+        mkdir($directory, 0700, true);
+        $workers = [];
+        DB::beginTransaction();
+        Room::whereKey($room->id)->lockForUpdate()->firstOrFail();
+        try {
+            foreach ([$first, $second] as $index => $payload) {
+                $number = $index + 1;
+                $process = proc_open([PHP_BINARY, base_path('tests/Fixtures/BillingV2ConcurrentWorker.php'),
+                    (string) $room->id, $directory, (string) $number, 'deposit-v2', '',
+                    base64_encode(json_encode(['contract_id' => $contract->id, 'payload' => $payload], JSON_THROW_ON_ERROR)), $token],
+                    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path());
+                $this->assertIsResource($process);
+                fclose($pipes[0]);
+                $workers[] = [$process, $pipes];
+            }
+            $this->waitForFiles([$directory.'/ready-1', $directory.'/ready-2']);
+            file_put_contents($directory.'/go', 'go');
+            $this->waitForFiles([$directory.'/attempting-1', $directory.'/attempting-2']);
+            usleep(200000);
+            foreach ($workers as [$process]) {
+                $this->assertTrue(proc_get_status($process)['running'], 'Both API workers must wait for the room lock.');
+            }
+            DB::commit();
+            $results = [];
+            foreach ($workers as [$process, $pipes]) {
+                $deadline = microtime(true) + 20;
+                do {
+                    $status = proc_get_status($process);
+                    if (microtime(true) > $deadline) {
+                        $this->fail('Concurrent deposit worker timed out.');
+                    }
+                    usleep(10000);
+                } while ($status['running']);
+                $stdout = stream_get_contents($pipes[1]);
+                $stderr = stream_get_contents($pipes[2]);
+                $this->assertSame(0, $status['exitcode'], $stderr);
+                $results[] = json_decode($stdout, true, flags: JSON_THROW_ON_ERROR);
+            }
+            $this->assertNotSame($results[0]['connection_id'], $results[1]['connection_id']);
+            $this->assertEqualsCanonicalizing($mode === 'same-key' ? [200, 200] : [200, 422], array_column($results, 'status'));
+            $this->assertDatabaseCount('contract_deposit_entries', 2);
+            $settled = max(array_column(array_filter($results, static fn (array $result): bool => $result['status'] === 200), 'settled_amount'));
+            $this->assertSame((string) (1000 - $settled), (string) app(BillingV2Evidence::class)->heldDeposit($contract));
+            $this->assertDatabaseCount('payments', 0);
+            if ($mode === 'same-key') {
+                $this->assertEqualsCanonicalizing([false, true], array_column($results, 'replayed'));
+            }
+        } finally {
+            RefreshDatabaseState::$migrated = false;
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+            foreach ($workers as [$process, $pipes]) {
+                if (proc_get_status($process)['running']) {
+                    proc_terminate($process);
+                }
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($process);
+            }
+        }
+    }
+
     #[TestWith(['utility'])]
     #[TestWith(['monthly'])]
     #[TestWith(['recalculate'])]

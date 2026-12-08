@@ -6,6 +6,7 @@ use App\Services\MonthlyDraftRecalculation;
 use App\Services\MonthlyInvoiceBilling;
 use App\Services\UtilityPeriodBilling;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -32,11 +33,26 @@ while (! is_file($directory.'/go')) {
 }
 file_put_contents($directory.'/attempting-'.$worker, 'attempting');
 $room = Room::findOrFail((int) $argv[1]);
-if (in_array($argv[4] ?? '', ['refund', 'refund-retry'], true)) {
+if (($argv[4] ?? '') === 'deposit-v2') {
+    $input = json_decode(base64_decode($argv[6], true), true, flags: JSON_THROW_ON_ERROR);
+    $request = Request::create('/api/billing-v2/contracts/'.$input['contract_id'].'/deposit-settlement', 'POST', [], [], [], [
+        'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
+        'HTTP_AUTHORIZATION' => 'Bearer '.$argv[7],
+    ], json_encode($input['payload'], JSON_THROW_ON_ERROR));
+    $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+    $response = $kernel->handle($request);
+    $kernel->terminate($request, $response);
+    $data = json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR);
+    echo json_encode(['connection_id' => DB::selectOne('SELECT CONNECTION_ID() AS id')->id,
+        'status' => $response->getStatusCode(), 'replayed' => $data['data']['replayed'] ?? null,
+        'settled_amount' => $input['payload']['refund_amount'] + $input['payload']['retained_amount'],
+        'errors' => $data['errors'] ?? null], JSON_THROW_ON_ERROR);
+    exit(0);
+} elseif (in_array($argv[4] ?? '', ['refund', 'refund-retry'], true)) {
     $contract = $room->contracts()->firstOrFail();
     try {
         $id = $app->make(BillingV2Evidence::class)->deposit($contract, [
-            'event' => 'REFUNDED', 'amount' => 800,
+            'event' => 'REFUNDED', 'amount' => 800, 'refund_paid_confirmed' => true,
             'occurred_at' => '2026-10-02 08:00:00',
             'request_key' => $argv[4] === 'refund-retry' ? 'shared-refund' : 'refund-'.$worker,
         ], $room->boardingHouse->landlord->user_id);
