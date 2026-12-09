@@ -10,6 +10,7 @@ import { formatDateForApi, isValidDisplayDate } from '../../utils/date'
 import DateInput from '../ui/DateInput'
 import { checkoutMeasurement, contractDebt, formatExitTime } from './contractExitDisplay.mjs'
 import { depositSettlementPlan } from './depositSettlement.mjs'
+import { checkoutDepositFollowUp } from './checkoutDepositFollowUp.mjs'
 
 const localNow = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).replace(' ', 'T').slice(0, 16)
 const apiTime = value => value.replace('T', ' ') + (value.length === 16 ? ':00' : '')
@@ -253,6 +254,7 @@ export default function ContractExitSection({ contract, view = 'overview' }) {
   const rows = data.deposits.filter(row => sameId(row.contract_id, contract.id))
   const held = rows.reduce((sum, row) => sum + Number(row.amount) * (row.event === 'RECEIVED' ? 1 : -1), 0)
   const settlements = data.settlements.filter(row => sameId(row.contract_id, contract.id))
+  const depositFollowUp = checkoutDepositFollowUp(held, rows, settlements)
   return <div id="contract-exit" className="space-y-4">
     {view === 'deposit' ? <DepositLedger contract={contract} rows={rows} held={held} refresh={refresh} /> : <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">Trả phòng</h3>{contract.status === 'ACTIVE' && data.room.room_type === 'PRIVATE_ROOM' && <button type="button" className={primary} onClick={() => setCheckout(true)}>Bắt đầu trả phòng</button>}</div>
@@ -262,7 +264,7 @@ export default function ContractExitSection({ contract, view = 'overview' }) {
       {settlements.some(row => row.confirmation_state === 'NEEDS_OWNER_CONFIRMATION') && <button type="button" className={secondary} disabled={confirm.isPending} onClick={() => confirm.mutate()}>Xác nhận đã đối soát và không còn giữ cọc</button>}
       {confirm.isError && <p role="alert" className="text-sm text-red-700">{getApiErrorMessage(confirm.error)}</p>}
     </section>}
-    {checkoutDone && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-teal-50 p-3 text-sm"><span>Đã xác nhận trả phòng. Quyết định cọc vẫn chờ chủ trọ xử lý.</span><Link className="font-semibold text-teal-800 underline" to={`/contracts/${contract.id}?tab=deposit`}>Xử lý tiền cọc ngay</Link><button type="button" className={secondary} onClick={() => setCheckoutDone(false)}>Xử lý sau</button></div>}
+    {checkoutDone && <div className="flex flex-wrap items-center gap-3 rounded-lg bg-teal-50 p-3 text-sm"><span>{depositFollowUp === 'pending' ? 'Đã xác nhận trả phòng. Quyết định cọc vẫn chờ chủ trọ xử lý.' : depositFollowUp === 'confirm-none' ? 'Đã xác nhận trả phòng. Cần chủ trọ xác nhận không còn giữ cọc thực tế.' : depositFollowUp === 'confirmed-none' ? 'Đã xác nhận trả phòng và đối soát không có cọc thực tế còn giữ.' : 'Đã xác nhận trả phòng. Sổ cọc không còn số dư chờ xử lý.'}</span>{depositFollowUp === 'pending' && <Link className="font-semibold text-teal-800 underline" to={`/contracts/${contract.id}?tab=deposit`}>Xử lý tiền cọc ngay</Link>}<button type="button" className={secondary} onClick={() => setCheckoutDone(false)}>Đóng</button></div>}
     {checkout && <Checkout contract={contract} meters={data.meters} checkpoints={data.checkpoints} held={held} depositRows={rows} refresh={refreshCheckout} close={() => setCheckout(false)} />}
   </div>
 }
