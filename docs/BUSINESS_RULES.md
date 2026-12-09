@@ -66,6 +66,14 @@ Nguồn đối chiếu ban đầu: nhánh `feature/contract-checkout-deposit-led
 - Cho phép xóa cứng hóa đơn DRAFT chưa phát hành, chưa có thanh toán/liên kết PayOS và thỏa các ràng buộc backend; dọn dữ liệu phụ thuộc đúng cách để tạo lại kỳ hợp lệ.
 - Không áp dụng xóa cứng này cho hóa đơn đã phát hành, đã thanh toán hoặc có liên kết giao dịch không an toàn. Không bỏ qua kiểm tra để giải quyết lỗi UI.
 
+### BR-PAYMENT-003 - Ngừng sử dụng PayOS
+**Trạng thái:** Chủ dự án chốt ngày 09/12/2026; triển khai trong worktree Checkout V2, chưa phát hành.
+
+- Không tạo yêu cầu thanh toán PayOS mới, không gọi merchant API để tạo, đối soát, hủy link hoặc xác nhận webhook URL. API tạo yêu cầu và lưu cấu hình phải từ chối cả khi gọi trực tiếp.
+- Không hiển thị lựa chọn, QR hoặc cấu hình PayOS cho người dùng. Tiền mặt, chuyển khoản trực tiếp, QR ngân hàng tĩnh, thanh toán thủ công và từng phần tiếp tục hoạt động.
+- Giữ payment, payment request, hóa đơn và chứng từ PayOS lịch sử. Webhook cho link cũ vẫn xác minh chữ ký tại chỗ và xử lý theo quy tắc chống trùng hiện hành; không tạo SDK client hoặc gọi merchant API.
+- Trước deploy phải thống kê và đối soát link còn hiệu lực với PayOS qua kênh quản trị được phép, xử lý link cũ và kiểm tra webhook. Chỉ ngừng webhook sau khi chắc chắn không còn khoản thanh toán cũ cần ghi nhận. Việc ẩn QR không làm link cũ hết hiệu lực.
+
 ## 4. KTX và gia hạn
 
 ### BR-DORM-001 — Tiền giường và dịch vụ
@@ -115,3 +123,15 @@ Nguồn đối chiếu ban đầu: nhánh `feature/contract-checkout-deposit-led
 | Ngày | Nội dung | Trạng thái |
 |---|---|---|
 | 2026-11-24 | Khởi tạo bộ quy tắc và hướng dẫn AI; ghi rõ DRAFT khác CHECK_IN V2, chu kỳ và thao tác sổ điện nước; ghi các nguyên tắc đã thảo luận về hóa đơn/KTX/gia hạn. | Bản nền, chưa audit toàn repo và chưa chạy test. |
+
+## BR-CHECKOUT-002 — Quyết toán bỏ ngang và cọc thực nhận (duyệt 2026-12-08)
+
+**Trạng thái:** Đã chốt; triển khai tại checkout và API quyết toán cọc trong worktree `fix/tenant-abandonment-no-receivables` trên nền main; Billing V2 và full SQLite regression đã đạt; MySQL concurrency và frontend build chưa kiểm chứng; chưa deploy.
+
+- TENANT_ABANDONMENT: không phát sinh thêm khoản phải thu tiền phòng, dịch vụ, điện, nước trong kỳ quyết toán; chủ trọ chịu điện nước. Không tự động hoàn, giữ cọc, tạo payment hoặc cấn trừ công nợ. Chủ trọ xác nhận căn cứ trước khi ghi FORFEITED toàn bộ số dư thực nhận chưa xử lý.
+- NORMAL_EXPIRY và MUTUAL_EARLY_END: quyết toán tiền thuê, dịch vụ, điện nước theo luồng hiện hành. Chủ trọ được hoàn toàn bộ, giữ toàn bộ hoặc chia khoản cọc thực nhận; phần giữ ghi RETAINED với căn cứ và xác nhận, phần hoàn REFUNDED chỉ sau khi đã thực sự trả tiền.
+- Số dư chưa xử lý = RECEIVED − REFUNDED − FORFEITED − RETAINED, không âm. Cọc theo hợp đồng không tự tạo RECEIVED. Không dùng ledger cọc để tạo invoice/payment; bảo toàn các chứng từ và công nợ cũ.
+- API quyết toán dùng khóa yêu cầu, khóa phòng và hợp đồng, ghi các dòng cùng transaction; replay cùng khóa trả lại giao dịch cũ. Sổ cọc nằm trong chi tiết hợp đồng kể cả sau khi phòng đổi người thuê.
+- **Cần xác minh/kiểm thử tiếp:** đã cập nhật các kỳ vọng Billing V2 cũ theo quyết định mới; settlement bỏ ngang lịch sử với policy cũ được chặn tạo khoản thu mới và yêu cầu rà soát, không sửa chứng từ; đã chuẩn bị thêm test concurrency MySQL cho API cọc nhưng chưa chạy trên MySQL cô lập; cần build/lint/frontend tests và kiểm thử UI thực tế. Không chạy migration production. Event là cột string(15), không có CHECK constraint trong migration hiện tại nên không cần migration để thêm RETAINED.
+
+**Nguồn:** yêu cầu APPROVED SPEC – CHECKOUT & DEPOSIT SETTLEMENT V2 của chủ dự án; `BillingV2Evidence`, `ContractSettlementPolicy`, `DepositSettlement`, `BillingV2Controller`, `ContractExitSection` tại working tree hiện tại. Test evidence: `BillingV2ApiTest` đạt 74/74 (867 assertions); full SQLite PHPUnit đạt 843/848, 5 skipped (6414 assertions), memory_limit=512M; Pint và git diff --check đạt. MySQL và frontend chưa chạy được trong sandbox; số liệu test này thuộc workspace nguồn và không thay thế regression trên worktree mới.

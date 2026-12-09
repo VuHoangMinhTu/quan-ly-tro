@@ -9,7 +9,8 @@ return [
     ],
 
     'payos' => [
-        'new_requests_enabled' => env('PAYOS_NEW_REQUESTS_ENABLED', false),
+        'new_requests_enabled' => false,
+        'merchant_api_enabled' => false,
         // Legacy credentials are available only to this one landlord during migration.
         'global_fallback_landlord_id' => env('PAYOS_GLOBAL_FALLBACK_LANDLORD_ID'),
         'client_id' => env('PAYOS_CLIENT_ID'),

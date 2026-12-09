@@ -19,6 +19,7 @@ use PayOS\Models\V2\PaymentRequests\CreatePaymentLinkResponse;
 use PayOS\Models\V2\PaymentRequests\PaymentLinkStatus;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\ExercisesLegacyBillingCalculation;
+use Tests\Support\OfflinePayOSService;
 use Tests\TestCase;
 
 class BillingVatApiTest extends TestCase
@@ -95,12 +96,13 @@ class BillingVatApiTest extends TestCase
 
     public function test_real_payos_flow_uses_the_remaining_amount_without_tax_for_new_charges(): void
     {
+        config(['services.payos.new_requests_enabled' => true]);
         [$user, $invoice] = $this->fixture('PER_UNIT');
         config(['services.payos.global_fallback_landlord_id' => $user->landlord->id,
             'services.payos.client_id' => 'test-client', 'services.payos.api_key' => 'test-api', 'services.payos.checksum_key' => 'test-checksum']);
         $this->actingAs($user, 'sanctum')->postLegacyCalculation($invoice->id)->assertOk();
         $this->postJson("/api/invoices/{$invoice->id}/payments", ['amount' => 10000, 'payment_method' => 'CASH', 'paid_at' => '2026-10-15 10:00:00'])->assertCreated();
-        $service = Mockery::mock(PayOSService::class)->makePartial()->shouldAllowMockingProtectedMethods();
+        $service = Mockery::mock(OfflinePayOSService::class)->makePartial()->shouldAllowMockingProtectedMethods();
         $service->shouldReceive('createPaymentLink')->once()->withArgs(function ($current, $request): bool {
             return $current->total_amount === '284000.00' && $request->amount === '274000.00';
         })->andReturnUsing(fn ($current, $request) => new CreatePaymentLinkResponse('970422', '123456789', 'Test', 274000, 'Test', $request->order_code, 'VND', 'vat-test', PaymentLinkStatus::PENDING, 'https://pay.example/vat', '000201010212'));

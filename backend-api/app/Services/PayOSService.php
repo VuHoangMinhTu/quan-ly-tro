@@ -15,11 +15,15 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PayOS\Core\ObjectSerializer;
+use PayOS\Crypto\CryptoProvider;
 use PayOS\Exceptions\NotFoundException;
+use PayOS\Exceptions\WebhookException;
 use PayOS\Models\V2\PaymentRequests\CreatePaymentLinkRequest;
 use PayOS\Models\V2\PaymentRequests\CreatePaymentLinkResponse;
 use PayOS\Models\V2\PaymentRequests\PaymentLink;
 use PayOS\Models\Webhooks\ConfirmWebhookResponse;
+use PayOS\Models\Webhooks\Webhook;
 use PayOS\Models\Webhooks\WebhookData;
 use PayOS\PayOS;
 use PayOS\PayOSOptions;
@@ -251,7 +255,22 @@ class PayOSService
 
     public function verifyWebhook(array $payload, ?LandlordPayOSConfig $config = null): WebhookData
     {
-        return ($config ? $this->clientForConfig($config) : $this->client())->webhooks->verify($payload);
+        try {
+            $webhook = ObjectSerializer::fromArray($payload, Webhook::class);
+            $key = $config?->checksum_key ?? config('services.payos.checksum_key');
+            if (! $webhook instanceof Webhook || ! isset($webhook->data) || blank($webhook->signature) || blank($key)) {
+                throw new WebhookException('Invalid webhook data or signature.');
+            }
+
+            $signature = (new CryptoProvider)->createSignatureFromObj(ObjectSerializer::toArray($webhook->data), $key);
+            if (! $signature || ! hash_equals($signature, $webhook->signature)) {
+                throw new WebhookException('Data not integrity.');
+            }
+
+            return $webhook->data;
+        } catch (\InvalidArgumentException|\TypeError $exception) {
+            throw new WebhookException('Invalid webhook data format.', previous: $exception);
+        }
     }
 
     public function confirmWebhook(?LandlordPayOSConfig $config = null): ConfirmWebhookResponse|array
@@ -593,6 +612,10 @@ class PayOSService
 
     private function makeClient(array $config): PayOS
     {
+        if (! config('services.payos.merchant_api_enabled', false)) {
+            throw new RuntimeException('PayOS merchant API is disabled.');
+        }
+
         if (blank($config['client_id'] ?? null) || blank($config['api_key'] ?? null) || blank($config['checksum_key'] ?? null)) {
             throw new RuntimeException('payOS credentials are not configured.');
         }

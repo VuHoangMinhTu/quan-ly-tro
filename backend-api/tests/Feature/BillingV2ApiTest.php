@@ -2,14 +2,15 @@
 
 namespace Tests\Feature;
 
-use App\Models\Invoice;
-
 use App\Models\Contract;
+use App\Models\Invoice;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\BillingService;
+use App\Services\BillingV2Evidence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
@@ -29,18 +30,18 @@ class BillingV2ApiTest extends TestCase
         $data = ['billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00', 'confirmations' => [['contract_id' => $a->id, 'rent_amount' => '1000000', 'reason' => 'Xac nhan tien phong ky le A'], ['contract_id' => $b->id, 'rent_amount' => '1500000', 'reason' => 'Thỏa thuận kỳ đầu của B']]];
         $this->postJson($url, $data)->assertOk()->assertJsonPath('data.0.status', 'CREATED');
         $this->postJson($url, $data)->assertOk()->assertJsonPath('data.0.status', 'EXISTING');
-        $this->assertDatabaseCount('invoices', 2);
+        $this->assertDatabaseCount('invoices', 1);
         $this->assertDatabaseHas('invoices', ['contract_id' => $b->id, 'total_amount' => 1548000, 'status' => 'DRAFT']);
-        $this->assertDatabaseHas('invoices', ['contract_id' => $a->id, 'status' => 'DRAFT']);
+        $this->assertDatabaseMissing('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-10-01']);
         $this->assertSame(50, (int) DB::table('utility_charge_allocations')->sum('quantity'));
-        $this->assertSame(5, (int) DB::table('utility_charge_allocations')->where('responsible_party', 'LANDLORD')->sum('quantity'));
+        $this->assertSame(35, (int) DB::table('utility_charge_allocations')->where('responsible_party', 'LANDLORD')->sum('quantity'));
         $this->point($meter->id, 'PERIOD_BOUNDARY', '2026-11-01 00:00:00', 155);
         $prefix = '/api/billing-v2/rooms/'.$room->id.'/monthly-recalculations';
         $preview = $this->postJson($prefix.'/preview', ['billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00'])->assertOk();
         $this->assertSame('PREVIEWED', $preview->json('data.status'));
         $this->postJson($prefix.'/'.$preview->json('data.token').'/confirm', ['confirmed' => true, 'reason' => 'Sửa mốc chốt cuối kỳ'])->assertOk();
-        $this->assertDatabaseCount('invoices', 2);
-        $this->assertDatabaseHas('invoices', ['contract_id' => $a->id, 'status' => 'DRAFT']);
+        $this->assertDatabaseCount('invoices', 1);
+        $this->assertDatabaseMissing('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-10-01']);
         $this->assertDatabaseHas('invoices', ['contract_id' => $b->id, 'total_amount' => 1565454]);
         $this->assertSame(55, (int) DB::table('utility_charge_allocations')->sum('quantity'));
         $this->assertSame(180000, (int) DB::table('utility_charge_allocations')->sum('tariff_amount'));
@@ -67,6 +68,20 @@ class BillingV2ApiTest extends TestCase
         foreach ($room->invoices()->get() as $invoice) {
             $this->postJson('/api/billing-v2/invoices/'.$invoice->id.'/issue')->assertOk();
         }
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_deposit_settlement_rejects_unpaid_refund_and_excess_without_writing_entries(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", ['event' => 'RECEIVED', 'decision_confirmed' => true, 'amount' => 1000000, 'request_key' => 'received-test', 'occurred_at' => '2026-10-01 00:00:00'])->assertOk();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $url = "/api/billing-v2/contracts/{$contract->id}/deposit-settlement";
+        $payload = ['request_key' => '45ac28a7-680b-4b63-a31f-b2ea3c439ad4', 'refund_amount' => 1000000, 'retained_amount' => 0, 'decision_confirmed' => true];
+        $this->postJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors('refund_paid_confirmed');
+        $this->postJson($url, $payload + ['refund_paid_confirmed' => true])->assertOk();
+        $this->postJson($url, $payload + ['refund_paid_confirmed' => true])->assertOk()->assertJsonPath('data.replayed', true);
+        $this->assertDatabaseCount('contract_deposit_entries', 2);
         $this->assertDatabaseCount('payments', 0);
     }
 
@@ -374,20 +389,20 @@ class BillingV2ApiTest extends TestCase
             'billing_period' => '2026-12-01', 'usage_start_at' => '2026-11-02 08:30:00', 'usage_end_at' => '2026-12-02 09:00:00',
         ])->assertOk()->assertJsonPath('data.0.status', 'CREATED');
 
-        $this->assertCount(2, $response->json('data.0.invoices'));
-        $this->assertDatabaseHas('utility_charge_allocations', ['contract_id' => $a->id, 'quantity' => 30, 'responsible_party' => 'TENANT', 'reason' => 'OCCUPIED']);
+        $this->assertCount(1, $response->json('data.0.invoices'));
+        $this->assertDatabaseHas('utility_charge_allocations', ['contract_id' => $a->id, 'quantity' => 30, 'responsible_party' => 'LANDLORD', 'reason' => 'ABANDONMENT']);
         $this->assertDatabaseHas('utility_charge_allocations', ['contract_id' => null, 'quantity' => 5, 'responsible_party' => 'LANDLORD', 'reason' => 'VACANT']);
         $this->assertDatabaseHas('utility_charge_allocations', ['contract_id' => $b->id, 'quantity' => 15, 'responsible_party' => 'TENANT']);
-        $this->assertDatabaseHas('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-12-01', 'status' => 'DRAFT']);
+        $this->assertDatabaseMissing('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-12-01']);
         $this->assertDatabaseHas('invoices', ['contract_id' => $b->id, 'billing_period' => '2026-12-01']);
         $settlementId = DB::table('contract_settlements')->where('contract_id', $a->id)->value('id');
-        $this->assertDatabaseHas('contract_settlement_usages', ['contract_settlement_id' => $settlementId, 'checkout_period_quantity' => 30, 'responsible_party' => 'TENANT', 'status' => 'FINAL_RECONCILED']);
+        $this->assertDatabaseHas('contract_settlement_usages', ['contract_settlement_id' => $settlementId, 'checkout_period_quantity' => 30, 'responsible_party' => 'LANDLORD', 'status' => 'FINAL_RECONCILED']);
         $this->assertSame(50, (int) DB::table('utility_charge_allocations')->sum('quantity'));
     }
 
     #[TestWith([false, 'MUTUAL_EARLY_END', 30, 20, 0])]
     #[TestWith([true, 'MUTUAL_EARLY_END', 30, 15, 5])]
-    #[TestWith([true, 'TENANT_ABANDONMENT', 30, 15, 5])]
+    #[TestWith([true, 'TENANT_ABANDONMENT', 0, 15, 35])]
     public function test_cases_b_c_f_g_partition_one_tiered_total_without_resetting_tiers(bool $vacancy, string $reason, int $aQuantity, int $bQuantity, int $ownerQuantity): void
     {
         [$a, $room, $meter] = $this->fixture('TIERED');
@@ -399,6 +414,9 @@ class BillingV2ApiTest extends TestCase
 
         $shares = DB::table('utility_charge_allocations')->get();
         $this->assertSame($aQuantity, (int) $shares->where('contract_id', $a->id)->where('responsible_party', 'TENANT')->sum('quantity'));
+        if ($reason === 'TENANT_ABANDONMENT') {
+            $this->assertSame(30, (int) $shares->where('contract_id', $a->id)->where('responsible_party', 'LANDLORD')->sum('quantity'));
+        }
         $this->assertSame($bQuantity, (int) $shares->where('contract_id', $b->id)->sum('quantity'));
         $this->assertSame($ownerQuantity, (int) $shares->where('responsible_party', 'LANDLORD')->sum('quantity'));
         $this->assertSame(50, (int) $shares->sum('quantity'));
@@ -513,7 +531,7 @@ class BillingV2ApiTest extends TestCase
         $payload = ['event' => 'RECEIVED', 'decision_confirmed' => true, 'amount' => 1000000, 'request_key' => 'receipt-1', 'occurred_at' => '2026-10-01 00:00:00'];
         $this->postJson("/api/billing-v2/contracts/{$a->id}/deposits", $payload)->assertOk();
         $this->postJson("/api/billing-v2/contracts/{$a->id}/deposits", $payload)->assertOk();
-        $this->postJson("/api/billing-v2/contracts/{$a->id}/deposits", [...$payload, 'event' => 'REFUNDED', 'amount' => 200000, 'request_key' => 'refund-1'])->assertOk();
+        $this->postJson("/api/billing-v2/contracts/{$a->id}/deposits", [...$payload, 'event' => 'REFUNDED', 'amount' => 200000, 'request_key' => 'refund-1', 'refund_paid_confirmed' => true])->assertOk();
 
         $this->leave($a, $meter->id, '2026-10-15 10:00:00', 130, 'TENANT_ABANDONMENT');
         $this->leave($a, $meter->id, '2026-10-15 10:00:00', 130, 'TENANT_ABANDONMENT');
@@ -521,11 +539,45 @@ class BillingV2ApiTest extends TestCase
         $this->assertDatabaseMissing('contract_deposit_entries', ['contract_id' => $a->id, 'event' => 'FORFEITED']);
         $this->assertDatabaseCount('contract_deposit_entries', 2);
         $this->assertDatabaseHas('contract_settlements', ['contract_id' => $a->id, 'deposit_status' => 'PENDING_MANUAL_REVIEW']);
-        $this->postJson("/api/billing-v2/contracts/{$a->id}/deposits", ['event' => 'FORFEITED', 'amount' => 800000, 'request_key' => 'manual-forfeit-after-review', 'occurred_at' => '2026-10-15 12:00:00', 'decision_reason' => 'Chủ trọ đã đối chiếu điều khoản và biên bản bàn giao.', 'decision_confirmed' => true])->assertOk();
+        $this->postJson("/api/billing-v2/contracts/{$a->id}/deposits", ['event' => 'FORFEITED'])->assertUnprocessable()->assertJsonValidationErrors('event');
+        $this->postJson("/api/billing-v2/contracts/{$a->id}/deposit-settlement", ['request_key' => 'ad0906f2-e211-4205-909a-d4a0d519fd05', 'refund_amount' => 0, 'retained_amount' => 800000, 'decision_reason' => 'Biên bản đối chiếu và điều khoản giữ cọc đã xác nhận.', 'decision_confirmed' => true])->assertOk();
         $this->assertDatabaseHas('contract_deposit_entries', ['contract_id' => $a->id, 'event' => 'FORFEITED', 'amount' => 800000]);
         $this->assertDatabaseCount('contract_deposit_entries', 3);
         $this->assertSame('100000.00', $debt->fresh()->total_amount);
         $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_stale_active_contract_cannot_write_through_legacy_deposit_service_after_checkout(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $owner = $contract->room->boardingHouse->landlord->user_id;
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", [
+            'event' => 'RECEIVED', 'amount' => 1000000, 'request_key' => 'stale-receipt',
+            'occurred_at' => '2026-10-01 00:00:00', 'decision_confirmed' => true,
+        ])->assertOk();
+        $staleContract = $contract;
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $this->assertSame('ACTIVE', $staleContract->status);
+        try {
+            app(BillingV2Evidence::class)->deposit($staleContract, [
+                'event' => 'REFUNDED', 'amount' => 1000000, 'request_key' => 'stale-refund',
+                'occurred_at' => '2026-10-20 11:00:00', 'refund_paid_confirmed' => true,
+            ], $owner);
+            $this->fail('A stale contract bypassed post-checkout settlement.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('event', $exception->errors());
+        }
+        $this->assertDatabaseCount('contract_deposit_entries', 1);
+    }
+
+    public function test_owner_can_record_actual_received_deposit_without_forfeiture_confirmation(): void
+    {
+        [$contract] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", [
+            'event' => 'RECEIVED', 'amount' => 500000, 'request_key' => 'receipt-no-forfeit-confirmation',
+            'occurred_at' => '2026-10-01 00:00:00',
+        ])->assertOk();
+        $this->assertDatabaseHas('contract_deposit_entries', ['contract_id' => $contract->id, 'event' => 'RECEIVED', 'amount' => 500000]);
     }
 
     public function test_case_i_rejects_cross_landlord_access_with_404(): void
@@ -660,7 +712,7 @@ class BillingV2ApiTest extends TestCase
         $this->postJson($url, $data)->assertOk();
 
         $this->postJson($url, [...$data, 'amount' => 2000])->assertUnprocessable()->assertJsonValidationErrors('request_key');
-        $this->postJson($url, [...$data, 'event' => 'REFUNDED', 'amount' => 1001, 'request_key' => 'refund-1'])->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->postJson($url, [...$data, 'event' => 'REFUNDED', 'amount' => 1001, 'request_key' => 'refund-1', 'refund_paid_confirmed' => true])->assertUnprocessable()->assertJsonValidationErrors('amount');
 
         $this->assertDatabaseCount('contract_deposit_entries', 1);
     }
@@ -933,6 +985,114 @@ class BillingV2ApiTest extends TestCase
         $this->assertDatabaseCount('invoice_items', 1);
     }
 
+    public function test_deposit_settlement_splits_refund_and_retention_atomically_and_replays(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", ['event' => 'RECEIVED', 'decision_confirmed' => true, 'amount' => 3000000, 'request_key' => 'received-before-exit', 'occurred_at' => '2026-10-01 00:00:00'])->assertOk();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $url = "/api/billing-v2/contracts/{$contract->id}/deposit-settlement";
+        $payload = ['request_key' => 'b55af993-464b-466e-b12c-8d12127a280c', 'refund_amount' => 1000000, 'retained_amount' => 2000000, 'decision_reason' => 'Hai bên đã thống nhất giữ phần cọc còn lại.', 'decision_confirmed' => true, 'refund_paid_confirmed' => true];
+        $this->postJson($url, $payload)->assertOk()->assertJsonPath('data.held_amount', 0);
+        $this->postJson($url, $payload)->assertOk()->assertJsonPath('data.replayed', true);
+        $this->assertDatabaseHas('contract_deposit_entries', ['contract_id' => $contract->id, 'event' => 'REFUNDED', 'amount' => 1000000]);
+        $this->assertDatabaseHas('contract_deposit_entries', ['contract_id' => $contract->id, 'event' => 'RETAINED', 'amount' => 2000000]);
+        $this->assertDatabaseCount('contract_deposit_entries', 3);
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_deposit_settlement_partial_then_full_updates_status_and_rejects_changed_retry(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", ['event' => 'RECEIVED', 'amount' => 1000000, 'request_key' => 'partial-receipt', 'occurred_at' => '2026-10-01 00:00:00', 'decision_confirmed' => true])->assertOk();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $url = "/api/billing-v2/contracts/{$contract->id}/deposit-settlement";
+        $first = ['request_key' => '6e8f510e-49ec-47a1-9c17-0a1524a59777', 'refund_amount' => 200000, 'retained_amount' => 300000, 'decision_reason' => 'Hai bên thống nhất giữ một phần tiền cọc.', 'decision_confirmed' => true, 'refund_paid_confirmed' => true];
+        $this->postJson($url, $first)->assertOk()->assertJsonPath('data.held_amount', 500000);
+        $this->assertDatabaseHas('contract_settlements', ['contract_id' => $contract->id, 'deposit_status' => 'PENDING_MANUAL_REVIEW']);
+        $this->postJson($url, [...$first, 'retained_amount' => 350000])->assertUnprocessable()->assertJsonValidationErrors('request_key');
+        $this->postJson($url, [...$first, 'request_key' => '6e8f510e-49ec-47a1-9c17-0a1524a59778', 'refund_amount' => 500000, 'retained_amount' => 0, 'decision_reason' => null])->assertOk()->assertJsonPath('data.held_amount', 0);
+        $this->assertDatabaseHas('contract_settlements', ['contract_id' => $contract->id, 'deposit_status' => 'SETTLED_BY_OWNER']);
+        $this->assertDatabaseCount('contract_deposit_entries', 4);
+    }
+
+    public function test_deposit_settlement_rolls_back_refund_when_retention_insert_fails(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", ['event' => 'RECEIVED', 'amount' => 1000000, 'request_key' => 'rollback-receipt', 'occurred_at' => '2026-10-01 00:00:00', 'decision_confirmed' => true])->assertOk();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $key = '6fbe7a35-a08a-40f9-bcf9-5fc5ffec2929';
+        DB::statement("CREATE TEMP TRIGGER reject_retained BEFORE INSERT ON contract_deposit_entries WHEN NEW.event = 'RETAINED' BEGIN SELECT RAISE(ABORT, 'Simulated second entry failure'); END");
+        try {
+            $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposit-settlement", [
+                'request_key' => $key, 'refund_amount' => 400000, 'retained_amount' => 600000,
+                'decision_reason' => 'Biên bản thỏa thuận giữ phần cọc còn lại.', 'decision_confirmed' => true,
+                'refund_paid_confirmed' => true,
+            ])->assertInternalServerError();
+        } finally {
+            DB::statement('DROP TRIGGER reject_retained');
+        }
+        $this->assertDatabaseCount('contract_deposit_entries', 1);
+        $this->assertDatabaseHas('contract_settlements', ['contract_id' => $contract->id, 'deposit_status' => 'NOT_AUTOMATICALLY_SETTLED']);
+    }
+
+    public function test_abandonment_requires_full_forfeiture_and_never_creates_payment(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", ['event' => 'RECEIVED', 'decision_confirmed' => true, 'amount' => 1000000, 'request_key' => 'abandonment-received', 'occurred_at' => '2026-10-01 00:00:00'])->assertOk();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'TENANT_ABANDONMENT');
+        $url = "/api/billing-v2/contracts/{$contract->id}/deposit-settlement";
+        $payload = ['request_key' => '355c8f13-d9d6-4f78-b476-576038151e29', 'refund_amount' => 0, 'retained_amount' => 500000, 'decision_reason' => 'Khách bỏ ngang theo biên bản đã xác nhận.', 'decision_confirmed' => true];
+        $this->postJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors('retained_amount');
+        $this->postJson($url, [...$payload, 'retained_amount' => 1000000])->assertOk();
+        $this->assertDatabaseHas('contract_deposit_entries', ['contract_id' => $contract->id, 'event' => 'FORFEITED', 'amount' => 1000000]);
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_contract_deposit_agreement_without_receipt_cannot_be_settled(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $contract->update(['deposit_amount' => 3000000]);
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposit-settlement", [
+            'request_key' => '276a3f1f-65dd-4cf6-819e-9d25c4c5181e', 'refund_amount' => 3000000,
+            'retained_amount' => 0, 'decision_confirmed' => true, 'refund_paid_confirmed' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->assertDatabaseCount('contract_deposit_entries', 0);
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_settlement_rejects_negative_excess_and_missing_retention_reason(): void
+    {
+        [$contract, , $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$contract->id}/deposits", ['event' => 'RECEIVED', 'amount' => 1000000, 'request_key' => 'validation-receipt', 'occurred_at' => '2026-10-01 00:00:00', 'decision_confirmed' => true])->assertOk();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $url = "/api/billing-v2/contracts/{$contract->id}/deposit-settlement";
+        $base = ['request_key' => 'cda39ce7-72d8-40ca-b411-9ddf663641a2', 'refund_amount' => 0, 'retained_amount' => 1000000, 'decision_confirmed' => true];
+        $this->postJson($url, [...$base, 'refund_amount' => -1])->assertUnprocessable()->assertJsonValidationErrors('refund_amount');
+        $this->postJson($url, $base)->assertUnprocessable()->assertJsonValidationErrors('decision_reason');
+        $this->postJson($url, [...$base, 'retained_amount' => 1000001, 'decision_reason' => 'Hai bên đồng ý khoản giữ lại.'])->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->assertDatabaseCount('contract_deposit_entries', 1);
+    }
+
+    public function test_deposit_settlement_remains_accessible_after_new_occupant_and_owner_only(): void
+    {
+        [$old, $room, $meter] = $this->fixture();
+        $this->postJson("/api/billing-v2/contracts/{$old->id}/deposits", ['event' => 'RECEIVED', 'amount' => 1000000, 'request_key' => 'occupant-receipt', 'occurred_at' => '2026-10-01 00:00:00', 'decision_confirmed' => true])->assertOk();
+        $this->leave($old, $meter->id, '2026-10-20 10:00:00', 130, 'MUTUAL_EARLY_END');
+        $this->next($old, $meter->id, '2026-10-25 10:00:00', 135);
+        $owner = $room->boardingHouse->landlord->user;
+        $manager = User::factory()->create();
+        $room->boardingHouse->managers()->attach($manager);
+        $url = "/api/billing-v2/contracts/{$old->id}/deposit-settlement";
+        $payload = ['request_key' => 'eb8d3b1d-a00d-4cc7-a1ac-3a2ca85654ad', 'refund_amount' => 0, 'retained_amount' => 1000000, 'decision_reason' => 'Biên bản thỏa thuận xác nhận khoản giữ cọc.', 'decision_confirmed' => true];
+        $this->actingAs($manager, 'sanctum');
+        config(['billing.v2_pilot_user_ids' => [$manager->id, $owner->id]]);
+        $this->postJson($url, $payload)->assertNotFound();
+        $this->actingAs(User::factory()->create(), 'sanctum')->postJson($url, $payload)->assertNotFound();
+        $this->actingAs($owner, 'sanctum')->postJson($url, $payload)->assertOk();
+        $this->assertDatabaseHas('contract_settlements', ['contract_id' => $old->id, 'deposit_status' => 'SETTLED_BY_OWNER']);
+    }
+
     public function test_confirmed_abandonment_keeps_deposit_pending_and_usage_chargeable_as_draft(): void
     {
         [$a, $room, $meter] = $this->fixture('TIERED');
@@ -951,17 +1111,17 @@ class BillingV2ApiTest extends TestCase
         $this->assertDatabaseMissing('contract_deposit_entries', ['contract_id' => $a->id, 'event' => 'FORFEITED']);
         $this->assertDatabaseHas('contract_settlements', ['contract_id' => $a->id, 'deposit_status' => 'PENDING_MANUAL_REVIEW']);
         $case = DB::table('contract_settlements')->where('contract_id', $a->id)->first();
-        $this->assertSame('AGREEMENT_REQUIRED', $case->collection_policy);
+        $this->assertSame('NO_NEW_AUTO_RECEIVABLES', $case->collection_policy);
         $this->assertSame('CONFIRMED', $case->confirmation_state);
-        $this->assertSame([], json_decode($case->policy_snapshot, true)['waived_auto_components']);
-        $this->assertDatabaseHas('contract_settlement_usages', ['contract_settlement_id' => $case->id, 'checkout_period_quantity' => null, 'status' => 'PENDING_FINAL_SETTLEMENT', 'tariff_amount' => null, 'responsible_party' => 'TENANT']);
+        $this->assertSame(['RENT', 'SERVICE', 'UTILITY'], json_decode($case->policy_snapshot, true)['waived_auto_components']);
+        $this->assertDatabaseHas('contract_settlement_usages', ['contract_settlement_id' => $case->id, 'checkout_period_quantity' => null, 'status' => 'PENDING_FINAL_SETTLEMENT', 'tariff_amount' => null, 'responsible_party' => 'LANDLORD']);
         $this->assertSame(0, $a->invoices()->whereDate('billing_period', '2026-10-01')->count());
         $b = $this->next($a, $meter->id, '2026-10-25 10:00:00', 135);
         $this->point($meter->id, 'PERIOD_BOUNDARY', '2026-11-01 00:00:00', 150);
         $this->postJson("/api/billing-v2/rooms/{$room->id}/generate", ['billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00'])->assertOk();
 
-        $this->assertDatabaseHas('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-10-01', 'status' => 'DRAFT']);
-        $this->assertDatabaseHas('utility_charge_allocations', ['contract_id' => $a->id, 'quantity' => 30, 'responsible_party' => 'TENANT']);
+        $this->assertDatabaseMissing('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-10-01']);
+        $this->assertDatabaseHas('utility_charge_allocations', ['contract_id' => $a->id, 'quantity' => 30, 'responsible_party' => 'LANDLORD']);
         $this->assertSame('48000.00', $b->invoices()->firstOrFail()->total_amount);
         $this->assertSame($before, $oldDebt->fresh()->getAttributes());
         $this->assertDatabaseHas('contract_settlement_usages', ['contract_settlement_id' => $case->id, 'final_period_quantity' => 30, 'tariff_amount' => 96000, 'status' => 'FINAL_RECONCILED']);
@@ -992,7 +1152,7 @@ class BillingV2ApiTest extends TestCase
         $this->postJson("/api/billing-v2/contracts/{$a->id}/checkout", ['actual_ended_at' => '2026-10-20 10:00:00', 'reason' => 'TENANT_ABANDONMENT', 'readings' => [['utility_meter_id' => $meter->id, 'reading_value' => 130]], 'inspection' => ['keys_status' => 'RETURNED', 'condition' => 'OK']])->assertOk();
         $this->point($meter->id, 'PERIOD_BOUNDARY', '2026-11-01 00:00:00', 150);
 
-        $this->postJson("/api/billing-v2/rooms/{$room->id}/generate", ['billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00'])->assertOk();
+        $this->postJson("/api/billing-v2/rooms/{$room->id}/generate", ['billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00'])->assertUnprocessable()->assertJsonValidationErrors('settlement_confirmation');
 
         $this->assertSame('TERMINATED', $a->fresh()->status);
         $this->assertDatabaseHas('contract_settlements', ['contract_id' => $a->id, 'confirmation_state' => 'NEEDS_OWNER_CONFIRMATION']);
@@ -1001,7 +1161,20 @@ class BillingV2ApiTest extends TestCase
         $this->postJson("/api/billing-v2/rooms/{$room->id}/generate", ['billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00'])->assertOk();
         $this->assertDatabaseHas('contract_settlements', ['contract_id' => $a->id, 'deposit_status' => 'NO_HELD_DEPOSIT_CONFIRMED', 'status' => 'FINAL_RECONCILED']);
         $this->assertDatabaseCount('contract_deposit_entries', 0);
-        $this->assertDatabaseHas('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-10-01', 'status' => 'DRAFT']);
+        $this->assertDatabaseMissing('invoices', ['contract_id' => $a->id, 'billing_period' => '2026-10-01']);
+    }
+
+    public function test_legacy_abandonment_settlement_requires_review_before_new_receivable(): void
+    {
+        [$contract, $room, $meter] = $this->fixture();
+        $this->leave($contract, $meter->id, '2026-10-20 10:00:00', 130, 'TENANT_ABANDONMENT');
+        DB::table('contract_settlements')->where('contract_id', $contract->id)->update(['collection_policy' => 'AGREEMENT_REQUIRED']);
+        $this->point($meter->id, 'PERIOD_BOUNDARY', '2026-11-01 00:00:00', 150);
+        $this->postJson("/api/billing-v2/rooms/{$room->id}/generate", [
+            'billing_period' => '2026-10-01', 'usage_start_at' => '2026-10-01 00:00:00', 'usage_end_at' => '2026-11-01 00:00:00',
+        ])->assertUnprocessable()->assertJsonValidationErrors('settlement_review');
+        $this->assertDatabaseHas('contract_settlements', ['contract_id' => $contract->id, 'collection_policy' => 'AGREEMENT_REQUIRED']);
+        $this->assertDatabaseCount('invoices', 0);
     }
 
     public function test_existing_draft_manual_and_auto_charges_are_flagged_for_review_not_deleted_by_abandonment(): void

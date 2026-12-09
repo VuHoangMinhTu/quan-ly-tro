@@ -207,13 +207,15 @@ class BillingV2Evidence
     {
         return DB::transaction(function () use ($contract, $data, $actor): int {
             Room::query()->lockForUpdate()->findOrFail($contract->room_id);
-            Contract::query()->lockForUpdate()->findOrFail($contract->id);
+            $contract = Contract::query()->lockForUpdate()->findOrFail($contract->id);
             $existing = DB::table('contract_deposit_entries')->where('contract_id', $contract->id)->where('request_key', $data['request_key'])->first();
             if ($existing) {
                 $this->require($existing->event === $data['event'] && BigDecimal::of($existing->amount)->isEqualTo($data['amount']) && $existing->occurred_at === $data['occurred_at'] && ($data['event'] !== 'FORFEITED' || $existing->decision_reason === ($data['decision_reason'] ?? null)), 'request_key', 'Khóa ghi cọc đã được dùng với dữ liệu khác.');
 
                 return $existing->id;
             }
+            $this->require($contract->status === 'ACTIVE', 'event', 'Hợp đồng đã kết thúc; dùng quyết toán cọc có xác nhận.');
+            $this->require($data['event'] !== 'REFUNDED' || ($data['refund_paid_confirmed'] ?? false), 'refund_paid_confirmed', 'Chỉ ghi hoàn cọc khi đã thực sự hoàn tiền.');
             $this->require($data['event'] !== 'FORFEITED' || DB::table('contract_terminations')->where('contract_id', $contract->id)->where('reason', 'TENANT_ABANDONMENT')->exists(), 'event', 'Chỉ ghi mất cọc sau kết thúc do bỏ ngang, có xác nhận thủ công.');
             $this->require($data['event'] !== 'FORFEITED' || (($data['decision_confirmed'] ?? false) && mb_strlen(trim($data['decision_reason'] ?? '')) >= 10), 'decision_reason', 'Mất cọc cần lý do và xác nhận chủ trọ, không được tự động ghi.');
             $this->require($data['event'] === 'RECEIVED' || BigDecimal::of($data['amount'])->isLessThanOrEqualTo($this->heldDeposit($contract)), 'amount', 'Không thể hoàn/mất cọc vượt số tiền thực tế đang giữ.');
@@ -226,6 +228,7 @@ class BillingV2Evidence
             if ($data['event'] !== 'RECEIVED' && DB::table('contract_settlements')->where('contract_id', $contract->id)->exists()) {
                 DB::table('contract_settlements')->where('contract_id', $contract->id)->update(['deposit_status' => BigDecimal::of($this->heldDeposit($contract))->isZero() ? 'SETTLED_BY_OWNER' : 'PENDING_MANUAL_REVIEW', 'updated_at' => now()]);
             }
+
             return $id;
         }, 3);
     }

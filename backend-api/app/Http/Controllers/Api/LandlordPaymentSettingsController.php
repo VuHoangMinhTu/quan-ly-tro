@@ -124,6 +124,7 @@ class LandlordPaymentSettingsController extends Controller
     public function savePayos(Request $request): JsonResponse
     {
         $landlord = $this->landlord($request);
+        abort_unless(config('services.payos.new_requests_enabled', false), 503, 'PayOS đã ngừng sử dụng.');
         $config = $landlord->payosConfig()->first();
         $data = $request->validate([
             'client_id' => [$config ? 'sometimes' : 'required', 'string', 'max:255'],
