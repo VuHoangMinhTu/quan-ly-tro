@@ -17,6 +17,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
+use PayOS\Core\ObjectSerializer;
+use PayOS\Crypto\CryptoProvider;
 use PayOS\Exceptions\NotFoundException;
 use PayOS\Exceptions\WebhookException;
 use PayOS\Models\V2\PaymentRequests\CreatePaymentLinkResponse;
@@ -25,11 +27,106 @@ use PayOS\Models\V2\PaymentRequests\PaymentLinkStatus;
 use PayOS\Models\Webhooks\WebhookData;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\OfflinePayOSService;
 use Tests\TestCase;
 
 class PayOSApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['services.payos.new_requests_enabled' => true]);
+    }
+
+    public function test_retired_payos_rejects_new_requests_and_merchant_transport_without_losing_cash_payments(): void
+    {
+        config(['services.payos.new_requests_enabled' => false, 'services.payos.merchant_api_enabled' => false]);
+        [$user, $invoice] = $this->ownerAndInvoice(500_000);
+
+        $this->withToken($user->createToken('test')->plainTextToken)
+            ->postJson("/api/invoices/{$invoice->id}/payos")
+            ->assertStatus(503);
+        $this->assertDatabaseCount('payos_payment_requests', 0);
+
+        $this->postJson("/api/invoices/{$invoice->id}/payments", [
+            'amount' => 200_000,
+            'payment_method' => 'CASH',
+            'paid_at' => '2026-10-15 10:00:00',
+        ])->assertCreated();
+        $this->assertSame('PARTIALLY_PAID', $invoice->fresh()->status);
+        $this->assertDatabaseCount('payments', 1);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('PayOS merchant API is disabled.');
+        (new PayOSService)->confirmWebhook();
+    }
+
+    public function test_legacy_webhook_signature_verification_does_not_construct_merchant_client(): void
+    {
+        config(['services.payos.checksum_key' => 'offline-test-key', 'services.payos.merchant_api_enabled' => false]);
+        $data = new WebhookData(123456, 100_000, 'Legacy', '123', 'REFERENCE', '2026-10-15T10:00:00+07:00', 'VND', 'old-link', '00', 'success');
+        $serialized = ObjectSerializer::toArray($data);
+        $payload = ['code' => '00', 'desc' => 'success', 'success' => true, 'data' => $serialized,
+            'signature' => (new CryptoProvider)->createSignatureFromObj($serialized, 'offline-test-key')];
+
+        $this->assertSame($data->orderCode, (new PayOSService)->verifyWebhook($payload)->orderCode);
+        $payload['signature'] = str_repeat('0', 64);
+        $this->expectException(WebhookException::class);
+        (new PayOSService)->verifyWebhook($payload);
+    }
+
+    public function test_signed_legacy_webhook_still_records_an_existing_payment_after_new_payos_is_disabled(): void
+    {
+        [$user, $invoice] = $this->ownerAndInvoice(3_000_000);
+        $request = $this->paymentRequest($invoice, 3_000_000);
+        config(['services.payos.new_requests_enabled' => false, 'services.payos.merchant_api_enabled' => false,
+            'services.payos.global_fallback_landlord_id' => $user->landlord->id,
+            'services.payos.checksum_key' => 'offline-test-key']);
+        $this->app->instance(PayOSService::class, new PayOSService);
+        $data = ObjectSerializer::toArray($this->webhookData($request, 3_000_000));
+        $payload = ['code' => '00', 'desc' => 'success', 'success' => true, 'data' => $data,
+            'signature' => (new CryptoProvider)->createSignatureFromObj($data, 'offline-test-key')];
+
+        $this->postJson('/api/webhooks/payos', $payload)->assertOk();
+        $this->postJson('/api/webhooks/payos', $payload)->assertOk();
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertSame('PAID', $invoice->fresh()->status);
+    }
+
+    public function test_manual_partial_payment_marks_old_link_stale_without_merchant_cancellation(): void
+    {
+        [$user, $invoice] = $this->ownerAndInvoice(3_000_000);
+        $request = $this->paymentRequest($invoice, 3_000_000);
+        config(['services.payos.new_requests_enabled' => false, 'services.payos.merchant_api_enabled' => false]);
+        $this->app->instance(PayOSService::class, new PayOSService);
+
+        $this->withToken($user->createToken('test-read')->plainTextToken)
+            ->getJson("/api/invoices/{$invoice->id}")
+            ->assertOk()
+            ->assertJsonPath('data.payos_payment_request', null);
+        $this->assertDatabaseHas('payos_payment_requests', ['id' => $request->id]);
+
+        $this->withToken($user->createToken('test')->plainTextToken)
+            ->postJson("/api/invoices/{$invoice->id}/payments", [
+                'amount' => 1_000_000, 'payment_method' => 'CASH', 'paid_at' => '2026-10-15 10:00:00',
+            ])->assertCreated();
+
+        $this->assertSame('STALE', $request->fresh()->status);
+        $this->assertSame('PARTIALLY_PAID', $invoice->fresh()->status);
+        $this->assertDatabaseCount('payments', 1);
+    }
+
+    public function test_unmocked_payos_client_cannot_contact_merchant_api_in_tests(): void
+    {
+        $service = app(PayOSService::class);
+        $this->assertInstanceOf(OfflinePayOSService::class, $service);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('PayOS merchant API is disabled in tests');
+        $service->confirmWebhook();
+    }
 
     public function test_disabled_creation_preserves_legacy_requests_and_payments(): void
     {
@@ -382,7 +479,7 @@ class PayOSApiTest extends TestCase
             '00',
             'success',
         );
-        $service = Mockery::mock(PayOSService::class)->makePartial();
+        $service = Mockery::mock(OfflinePayOSService::class)->makePartial();
         $service->shouldReceive('verifyWebhook')->once()->andReturn($data);
         $this->app->instance(PayOSService::class, $service);
 
@@ -559,6 +656,9 @@ class PayOSApiTest extends TestCase
     {
         [$user, $invoice] = $this->ownerAndInvoice(3_000_000);
         $request = $this->paymentRequest($invoice, 3_000_000);
+        $service = $this->reconciliationService();
+        $service->shouldReceive('cancelPaymentLink')->once()->andThrow(new \RuntimeException('Simulated offline cancellation'));
+        $this->app->instance(PayOSService::class, $service);
 
         $this->withToken($user->createToken('test')->plainTextToken)
             ->postJson("/api/invoices/{$invoice->id}/payments", [
@@ -575,7 +675,7 @@ class PayOSApiTest extends TestCase
         [, $invoice] = $this->ownerAndInvoice(3_000_000);
         $request = $this->paymentRequest($invoice, 3_000_000);
         $data = $this->webhookData($request, 3_000_000);
-        $service = Mockery::mock(PayOSService::class)->makePartial();
+        $service = Mockery::mock(OfflinePayOSService::class)->makePartial();
         $service->shouldReceive('verifyWebhook')->twice()->andReturn($data);
         $this->app->instance(PayOSService::class, $service);
 
@@ -613,7 +713,7 @@ class PayOSApiTest extends TestCase
     {
         config(['services.payos.global_fallback_landlord_id' => 1]);
         $data = new WebhookData(9_999_999_999, 100_000, 'Invoice', '123', 'UNKNOWN', '2026-09-29T10:00:00+07:00', 'VND', 'link', '00', 'success');
-        $service = Mockery::mock(PayOSService::class)->makePartial();
+        $service = Mockery::mock(OfflinePayOSService::class)->makePartial();
         $service->shouldReceive('verifyWebhook')->once()->andReturn($data);
         $this->app->instance(PayOSService::class, $service);
 
@@ -733,7 +833,7 @@ class PayOSApiTest extends TestCase
 
     private function reconciliationService(): PayOSService
     {
-        return Mockery::mock(PayOSService::class)
+        return Mockery::mock(OfflinePayOSService::class)
             ->makePartial()
             ->shouldAllowMockingProtectedMethods();
     }

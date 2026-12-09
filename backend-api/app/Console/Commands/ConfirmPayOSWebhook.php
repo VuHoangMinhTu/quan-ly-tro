@@ -15,6 +15,12 @@ class ConfirmPayOSWebhook extends Command
 
     public function handle(PayOSService $payos): int
     {
+        if (! config('services.payos.merchant_api_enabled', false)) {
+            $this->error('PayOS merchant API is disabled.');
+
+            return self::FAILURE;
+        }
+
         $landlordId = $this->option('landlord');
         $config = $landlordId ? LandlordPayOSConfig::query()->where('landlord_id', $landlordId)->where('is_active', true)->first() : null;
         if ($landlordId && ! $config) {

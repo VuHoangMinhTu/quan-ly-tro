@@ -48,16 +48,19 @@ test('bill header uses only the boarding house of its invoice room, including do
 
 test('static landlord QR and bank details stay visible independently of an existing PayOS QR', async () => {
   const request = { qr_code: 'dynamic-payos-value', amount: 150000, status: 'PENDING', order_code: 123456, payment_link_id: 'link-123', checkout_url: 'https://pay.payos.vn/link-123' }
-  const dynamic = await render({ ...invoice, payos_payment_request: request })
+  const dynamic = await render({ ...invoice, payos_new_requests_enabled: true, payos_payment_request: request })
   assert.match(dynamic, /data-payos-qr="dynamic-payos-value"/)
   assert.match(dynamic, /data-endpoint="\/invoices\/1\/payment-qr"/)
   assert.match(dynamic, /Vietcombank/)
   assert.match(dynamic, /0012345/)
   for (const invalid of [{ ...request, status: 'CANCELLED' }, { ...request, expired_at: '2020-01-01T00:00:00Z' }, { ...request, amount: 1 }]) {
-    const markup = await render({ ...invoice, payos_payment_request: invalid })
+    const markup = await render({ ...invoice, payos_new_requests_enabled: true, payos_payment_request: invalid })
     assert.match(markup, /data-endpoint=/)
     assert.doesNotMatch(markup, /data-payos-qr/)
   }
+  const retired = await render({ ...invoice, payos_new_requests_enabled: false, payos_payment_request: request })
+  assert.doesNotMatch(retired, /data-payos-qr/)
+  assert.match(retired, /data-endpoint="\/invoices\/1\/payment-qr"/)
 })
 
 test('missing QR preserves bank details and printed bills have no settings action', async () => {

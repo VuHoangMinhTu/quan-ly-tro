@@ -16,6 +16,7 @@ use Illuminate\Validation\ValidationException;
 use Mockery;
 use PayOS\Exceptions\WebhookException;
 use PayOS\Models\Webhooks\WebhookData;
+use Tests\Support\OfflinePayOSService;
 use Tests\TestCase;
 
 class LandlordPaymentSettingsTest extends TestCase
@@ -50,6 +51,7 @@ class LandlordPaymentSettingsTest extends TestCase
 
     public function test_payos_secrets_are_encrypted_and_never_returned(): void
     {
+        config(['services.payos.new_requests_enabled' => true]);
         $owner = $this->owner();
         $this->actingAs($owner, 'sanctum')->putJson('/api/landlord/payos-config', [
             'client_id' => 'merchant-1234', 'api_key' => 'secret-api', 'checksum_key' => 'secret-checksum',
@@ -70,6 +72,7 @@ class LandlordPaymentSettingsTest extends TestCase
 
     public function test_only_explicit_fallback_landlord_can_use_global_payos(): void
     {
+        config(['services.payos.new_requests_enabled' => true]);
         $first = $this->owner();
         $second = $this->owner();
         config(['services.payos.global_fallback_landlord_id' => $first->landlord->id,
@@ -91,7 +94,7 @@ class LandlordPaymentSettingsTest extends TestCase
         $second = $this->owner();
         $a = $first->landlord->payosConfig()->create(['client_id' => 'a', 'api_key' => 'a-secret', 'checksum_key' => 'a-check', 'webhook_uuid' => '68b301c1-c6af-4435-9101-036bc7a84e6a', 'is_active' => true]);
         $b = $second->landlord->payosConfig()->create(['client_id' => 'b', 'api_key' => 'b-secret', 'checksum_key' => 'b-check', 'webhook_uuid' => '68b301c1-c6af-4435-9101-036bc7a84e6b', 'is_active' => true]);
-        $service = Mockery::mock(PayOSService::class)->makePartial();
+        $service = Mockery::mock(OfflinePayOSService::class)->makePartial();
         $service->shouldReceive('verifyWebhook')->once()->withArgs(fn ($payload, $config) => $config->is($b))
             ->andThrow(new WebhookException('Invalid signature'));
         $this->app->instance(PayOSService::class, $service);

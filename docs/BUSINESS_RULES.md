@@ -66,6 +66,14 @@ Nguồn đối chiếu ban đầu: nhánh `feature/contract-checkout-deposit-led
 - Cho phép xóa cứng hóa đơn DRAFT chưa phát hành, chưa có thanh toán/liên kết PayOS và thỏa các ràng buộc backend; dọn dữ liệu phụ thuộc đúng cách để tạo lại kỳ hợp lệ.
 - Không áp dụng xóa cứng này cho hóa đơn đã phát hành, đã thanh toán hoặc có liên kết giao dịch không an toàn. Không bỏ qua kiểm tra để giải quyết lỗi UI.
 
+### BR-PAYMENT-003 - Ngừng sử dụng PayOS
+**Trạng thái:** Chủ dự án chốt ngày 09/12/2026; triển khai trong worktree Checkout V2, chưa phát hành.
+
+- Không tạo yêu cầu thanh toán PayOS mới, không gọi merchant API để tạo, đối soát, hủy link hoặc xác nhận webhook URL. API tạo yêu cầu và lưu cấu hình phải từ chối cả khi gọi trực tiếp.
+- Không hiển thị lựa chọn, QR hoặc cấu hình PayOS cho người dùng. Tiền mặt, chuyển khoản trực tiếp, QR ngân hàng tĩnh, thanh toán thủ công và từng phần tiếp tục hoạt động.
+- Giữ payment, payment request, hóa đơn và chứng từ PayOS lịch sử. Webhook cho link cũ vẫn xác minh chữ ký tại chỗ và xử lý theo quy tắc chống trùng hiện hành; không tạo SDK client hoặc gọi merchant API.
+- Trước deploy phải thống kê và đối soát link còn hiệu lực với PayOS qua kênh quản trị được phép, xử lý link cũ và kiểm tra webhook. Chỉ ngừng webhook sau khi chắc chắn không còn khoản thanh toán cũ cần ghi nhận. Việc ẩn QR không làm link cũ hết hiệu lực.
+
 ## 4. KTX và gia hạn
 
 ### BR-DORM-001 — Tiền giường và dịch vụ
